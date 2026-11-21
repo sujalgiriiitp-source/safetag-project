@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getDepositByShortCode } from "@/lib/repository";
-import { getCurrentSession } from "@/lib/session";
+import { PUBLIC_RECEIPT_LIMIT, checkRateLimit, clientIpFromHeaders } from "@/lib/rate-limit";
 export const dynamic = "force-dynamic";
 
 function resolveBaseUrl(request: Request): string {
@@ -23,10 +23,14 @@ export async function GET(
   { params }: { params: Promise<{ shortCode: string }> }
 ) {
   const baseUrl = resolveBaseUrl(request);
-  const session = await getCurrentSession();
-  if (!session) return NextResponse.redirect(new URL("/login", baseUrl));
+  // Public by bearer token: the short code itself is the credential — no login.
+  // Guessing is slowed by per-IP rate limiting (see lib/rate-limit.ts).
+  const ip = clientIpFromHeaders(request.headers);
+  if (!checkRateLimit(`public-receipt:${ip}`, PUBLIC_RECEIPT_LIMIT.max, PUBLIC_RECEIPT_LIMIT.windowMs)) {
+    return new NextResponse("Too many requests. Please wait a minute and try again.", { status: 429 });
+  }
   const deposit = await getDepositByShortCode((await params).shortCode);
-  if (!deposit || deposit.venueId !== session.venueId) {
+  if (!deposit) {
     return NextResponse.redirect(new URL("/", baseUrl));
   }
 

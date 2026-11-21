@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
-import { readApiJson } from "@/lib/api";
+import { getClientOtpProvider, otpErrorMessage, readApiJson } from "@/lib/api";
 
 type DemoCredentials = {
   username: string;
@@ -25,7 +25,9 @@ export function OperatorLoginForm({
   demoCredentials: DemoCredentials | null;
 }) {
   const router = useRouter();
-  const [phone, setPhone] = useState("");
+  const otpProvider = getClientOtpProvider();
+  const isEmailMode = otpProvider === "email";
+  const [identifier, setIdentifier] = useState("");
   const [code, setCode] = useState("");
   const [totpCode, setTotpCode] = useState("");
   const [inviteToken, setInviteToken] = useState("");
@@ -34,6 +36,7 @@ export function OperatorLoginForm({
   const [otpSent, setOtpSent] = useState(false);
   const [sending, setSending] = useState(false);
   const [verifying, setVerifying] = useState(false);
+  const [otpError, setOtpError] = useState("");
   const [demoLoginError, setDemoLoginError] = useState("");
 
   async function copyDemoCredential(value: string, label: string) {
@@ -74,17 +77,20 @@ export function OperatorLoginForm({
 
   async function requestOtp() {
     setSending(true);
+    setOtpError("");
     try {
       const response = await fetch("/api/auth/request-otp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone, purpose: "operator_login", inviteToken: inviteToken || undefined })
+        body: JSON.stringify({ ...(isEmailMode ? { email: identifier } : { phone: identifier }), purpose: "operator_login", inviteToken: inviteToken || undefined })
       });
       await readApiJson(response, "Unable to send OTP");
       setOtpSent(true);
-      toast.success("OTP sent");
+      toast.success(isEmailMode ? "Verification code sent to your email" : "OTP sent");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not send OTP");
+      const message = otpErrorMessage(error, "Could not send OTP");
+      setOtpError(message);
+      toast.error(message);
     } finally {
       setSending(false);
     }
@@ -92,18 +98,21 @@ export function OperatorLoginForm({
 
   async function verifyCode() {
     setVerifying(true);
+    setOtpError("");
     try {
       const response = await fetch("/api/auth/verify-otp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone, purpose: "operator_login", code, totpCode, inviteToken: inviteToken || undefined })
+        body: JSON.stringify({ ...(isEmailMode ? { email: identifier } : { phone: identifier }), purpose: "operator_login", code, totpCode, inviteToken: inviteToken || undefined })
       });
       const data = await readApiJson<{ redirectTo?: string }>(response, "Could not verify OTP");
       toast.success("Logged in successfully");
       router.push(data.redirectTo || "/dashboard");
       router.refresh();
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Verification failed");
+      const message = otpErrorMessage(error, "Verification failed");
+      setOtpError(message);
+      toast.error(message);
     } finally {
       setVerifying(false);
     }
@@ -208,7 +217,9 @@ export function OperatorLoginForm({
               <CardDescription>
                 {demoMode
                   ? "Enter the presentation credentials shown above to continue."
-                  : "Phone OTP only. Operators can access only their own venue records and live actions."}
+                  : isEmailMode
+                    ? "Email code only. Operators can access only their own venue records and live actions."
+                    : "Phone OTP only. Operators can access only their own venue records and live actions."}
               </CardDescription>
             </CardHeader>
             <CardContent className="grid gap-5">
@@ -250,31 +261,40 @@ export function OperatorLoginForm({
               ) : (
                 <>
                   <div className="grid gap-2">
-                    <label htmlFor="operator-phone" className="text-sm font-medium">Phone number</label>
+                    <label htmlFor="operator-identifier" className="text-sm font-medium">{isEmailMode ? "Email address" : "Phone number"}</label>
                     <Input
-                      id="operator-phone"
-                      value={phone}
-                      onChange={(event) => setPhone(event.target.value)}
-                      placeholder="+919811110001"
+                      id="operator-identifier"
+                      type={isEmailMode ? "email" : "tel"}
+                      autoComplete={isEmailMode ? "email" : "tel"}
+                      value={identifier}
+                      onChange={(event) => setIdentifier(event.target.value)}
+                      placeholder={isEmailMode ? "you@example.com" : "+919811110001"}
                     />
                   </div>
                   <div className="flex flex-wrap gap-3">
-                    <Button onClick={requestOtp} disabled={sending} className="w-full">
+                    <Button onClick={requestOtp} disabled={sending || !identifier} className="w-full">
                       {sending ? <Spinner /> : null}
-                      Send OTP
+                      {sending ? "Sending…" : isEmailMode ? "Send email code" : "Send OTP"}
                     </Button>
                     <Badge variant={otpSent ? "success" : "secondary"}>
-                      {otpSent ? "OTP sent" : "Awaiting phone"}
+                      {otpSent ? (isEmailMode ? "Code sent — check your email" : "OTP sent") : (isEmailMode ? "Awaiting email" : "Awaiting phone")}
                     </Badge>
                   </div>
+                  {otpError ? (
+                    <p role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm font-medium text-red-800">
+                      {otpError}
+                    </p>
+                  ) : null}
                   <div className="grid gap-2">
-                    <label htmlFor="operator-otp" className="text-sm font-medium">OTP code</label>
+                    <label htmlFor="operator-otp" className="text-sm font-medium">{isEmailMode ? "6-digit email code" : "OTP code"}</label>
                     <Input
                       id="operator-otp"
                       value={code}
                       onChange={(event) => setCode(event.target.value)}
-                      placeholder="Enter OTP"
+                      placeholder="Enter 6-digit code"
                       maxLength={6}
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
                     />
                   </div>
                   <Button

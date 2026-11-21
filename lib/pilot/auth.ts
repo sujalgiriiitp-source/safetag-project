@@ -6,6 +6,7 @@ import { connectToDatabase } from "@/lib/mongodb";
 import { hash, PilotError } from "@/lib/pilot/security";
 
 export const platformPhone = (phone: string) => (process.env.PLATFORM_ADMIN_PHONES || "").split(",").map((value) => value.trim()).includes(phone);
+export const platformEmail = (email: string) => (process.env.PLATFORM_ADMIN_EMAILS || "").split(",").map((value) => value.trim().toLowerCase()).includes(email.trim().toLowerCase());
 export async function platformFactor(phone: string, code: string, timestamp = Date.now()) {
   const value = process.env.PLATFORM_ADMIN_TOTP_SECRET;
   if (!value || !/^[A-Z2-7]{32,}$/.test(value)) throw new PilotError(503, "MFA_CONFIGURATION", "Platform admin TOTP is not configured");
@@ -20,16 +21,31 @@ export async function platformFactor(phone: string, code: string, timestamp = Da
   }
 }
 
-export async function registrationGrant(phone: string) {
+/**
+ * Registration grant keyed by the verified identifier: email in email-OTP
+ * mode, phone in twilio mode. The grant is a one-time, 10-minute cookie
+ * token proving the venue contact was verified before registration.
+ */
+export async function registrationGrant(identifier: string, kind: "email" | "phone" = "phone") {
   await connectToDatabase();
   const raw = randomBytes(32).toString("base64url");
-  await GrantModel.create({ _id: hash(raw), phone, purpose: "venue_registration", expiresAt: new Date(Date.now() + 600_000) });
+  await GrantModel.create({
+    _id: hash(raw),
+    ...(kind === "email" ? { email: identifier } : { phone: identifier }),
+    purpose: "venue_registration",
+    expiresAt: new Date(Date.now() + 600_000)
+  });
   (await cookies()).set("safetag-registration", raw, { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "strict", path: "/", maxAge: 600 });
 }
-export async function consumeRegistrationGrant(phone: string) {
+export async function consumeRegistrationGrant(identifier: string, kind: "email" | "phone" = "phone") {
   await connectToDatabase();
   const store = await cookies(); const raw = store.get("safetag-registration")?.value || "";
-  const grant = await GrantModel.findOneAndDelete({ _id: hash(raw), phone, purpose: "venue_registration", expiresAt: { $gt: new Date() } });
-  if (!grant) throw new PilotError(403, "VERIFY_PHONE", "Verify the venue contact phone before registration");
+  const grant = await GrantModel.findOneAndDelete({
+    _id: hash(raw),
+    ...(kind === "email" ? { email: identifier } : { phone: identifier }),
+    purpose: "venue_registration",
+    expiresAt: { $gt: new Date() }
+  });
+  if (!grant) throw new PilotError(403, "VERIFY_PHONE", kind === "email" ? "Verify the venue contact email before registration" : "Verify the venue contact phone before registration");
   store.delete("safetag-registration");
 }

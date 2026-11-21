@@ -3,6 +3,7 @@ import { createVenueRegistration } from "@/lib/repository";
 import { sendWhatsAppMessage } from "@/lib/twilio";
 import { isDemoMode } from "@/lib/demo-mode";
 import { consumeRegistrationGrant } from "@/lib/pilot/auth";
+import { getOtpProvider } from "@/lib/otp-provider";
 import { failure, jsonBody, phone } from "@/lib/pilot/security";
 import { z } from "zod";
 
@@ -12,9 +13,11 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Venue registration is disabled in DEMO MODE." }, { status: 403 });
     }
 
-    const body = z.object({ name: z.string().trim().min(2).max(120), type: z.enum(["exam", "temple", "park", "museum", "religious", "amusement", "govt", "event"]), city: z.string().min(2).max(100), state: z.string().min(2).max(100), address: z.string().min(5).max(500), pincode: z.string().regex(/^\d{6}$/), contactName: z.string().min(2).max(100), contactPhone: phone }).parse(await jsonBody(request));
+    const email = z.string().trim().toLowerCase().email().max(254);
+    const body = z.object({ name: z.string().trim().min(2).max(120), type: z.enum(["exam", "temple", "park", "museum", "religious", "amusement", "govt", "event"]), city: z.string().min(2).max(100), state: z.string().min(2).max(100), address: z.string().min(5).max(500), pincode: z.string().regex(/^\d{6}$/), contactName: z.string().min(2).max(100), contactPhone: phone, contactEmail: email }).parse(await jsonBody(request));
 
-    await consumeRegistrationGrant(body.contactPhone);
+    if (getOtpProvider() === "email") await consumeRegistrationGrant(body.contactEmail, "email");
+    else await consumeRegistrationGrant(body.contactPhone);
     const venue = await createVenueRegistration({
       name: body.name,
       type: body.type,
@@ -23,7 +26,8 @@ export async function POST(request: NextRequest) {
       address: body.address,
       pincode: body.pincode,
       contactName: body.contactName,
-      contactPhone: body.contactPhone
+      contactPhone: body.contactPhone,
+      contactEmail: body.contactEmail
     });
 
     if (process.env.LEGACY_NOTIFICATIONS_ENABLED === "true") await sendWhatsAppMessage(

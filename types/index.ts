@@ -56,6 +56,7 @@ export interface Operator {
   _id: string;
   name: string;
   phone: string;
+  email?: string;
   venueId: string;
   role: OperatorRole;
   isActive: boolean;
@@ -114,6 +115,7 @@ export interface AuthSession {
   venueId: string;
   role: OperatorRole;
   phone: string;
+  email?: string;
   name: string;
   platformAdmin?: boolean;
 }
@@ -130,12 +132,6 @@ export interface VenueTypeMeta {
 export interface MarketStat {
   label: string;
   value: string;
-}
-
-export interface Testimonial {
-  name: string;
-  role: string;
-  quote: string;
 }
 
 export interface DashboardStats {
@@ -210,6 +206,7 @@ export interface VenueRegistrationInput {
   pincode: string;
   contactName: string;
   contactPhone: string;
+  contactEmail: string;
 }
 
 export interface VenueSettingsInput {

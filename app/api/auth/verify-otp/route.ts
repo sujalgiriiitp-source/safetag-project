@@ -1,12 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSessionCookie } from "@/lib/session";
-import { getOperatorByPhone } from "@/lib/repository";
+import { getOperatorByEmail, getOperatorByPhone } from "@/lib/repository";
 import { verifyOtp } from "@/lib/twilio";
+import { verifyEmailOtp, normalizeEmail } from "@/lib/email-otp";
+import { getOtpProvider } from "@/lib/otp-provider";
 import { OtpPurpose } from "@/types";
 import { isDemoMode } from "@/lib/demo-mode";
 import { phone as phoneSchema, limit, failure } from "@/lib/pilot/security";
-import { platformFactor, platformPhone, registrationGrant } from "@/lib/pilot/auth";
-import { acceptInvite } from "@/lib/pilot/custody";
+import { platformEmail, platformFactor, platformPhone, registrationGrant } from "@/lib/pilot/auth";
+import { acceptInvite, acceptInviteByEmail } from "@/lib/pilot/custody";
+import { hash } from "@/lib/pilot/security";
+
+const PURPOSES = ["operator_login", "venue_registration", "visitor_login"];
 
 async function readVerifyOtpBody(request: NextRequest) {
   const contentType = request.headers.get("content-type") || "";
@@ -26,6 +31,7 @@ async function readVerifyOtpBody(request: NextRequest) {
     const formData = await request.formData();
 
     return {
+      email: formData.get("email"),
       phone: formData.get("phone"),
       purpose: formData.get("purpose"),
       code: formData.get("code")
@@ -49,20 +55,71 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "A valid request body is required." }, { status: 400 });
     }
 
-    const { phone, purpose, code } = body as {
+    const { email, phone, purpose, code } = body as {
       code?: FormDataEntryValue | null;
+      email?: FormDataEntryValue | null;
       phone?: FormDataEntryValue | null;
       purpose?: FormDataEntryValue | null;
     };
+    const normalizedPurpose = String(purpose) as OtpPurpose;
+    const normalizedCode = String(code);
+    if (!PURPOSES.includes(normalizedPurpose)) return NextResponse.json({ error: "Unsupported OTP purpose" }, { status: 400 });
+
+    if (getOtpProvider() === "email") {
+      if (!email || !code) {
+        return NextResponse.json({ error: "Email and code are required." }, { status: 400 });
+      }
+      const normalizedEmail = normalizeEmail(email);
+      await limit("otp-verify", normalizedEmail, 8, 600);
+
+      const verified = await verifyEmailOtp(normalizedEmail, normalizedPurpose, normalizedCode);
+      if (!verified) {
+        return NextResponse.json({ error: "Invalid or expired code. Check your email for the latest 6-digit code." }, { status: 401 });
+      }
+
+      if (normalizedPurpose === "operator_login") {
+        if (platformEmail(normalizedEmail)) {
+          await platformFactor(normalizedEmail, String((body as Record<string, unknown>).totpCode || ""));
+          await createSessionCookie({ operatorId: `platform-${hash(normalizedEmail).slice(-4)}`, venueId: "platform", role: "admin", name: "Platform administrator", phone: "", email: normalizedEmail, platformAdmin: true });
+          return NextResponse.json({ success: true, redirectTo: "/pilot/platform" });
+        }
+        const invite = (body as Record<string, unknown>).inviteToken;
+        const invited = typeof invite === "string" ? await acceptInviteByEmail(invite, normalizedEmail) : null;
+        const operator = invited ? { _id: invited._id.toString(), venueId: invited.venueId.toString(), role: invited.role, phone: invited.phone, email: invited.email, name: invited.name } : await getOperatorByEmail(normalizedEmail);
+        if (!operator) {
+          return NextResponse.json({ error: "Operator account not found." }, { status: 404 });
+        }
+
+        await createSessionCookie({
+          operatorId: operator._id,
+          venueId: operator.venueId,
+          role: operator.role,
+          phone: operator.phone,
+          email: operator.email,
+          name: operator.name
+        });
+
+        return NextResponse.json({
+          success: true,
+          redirectTo: "/pilot",
+          operator
+        });
+      }
+
+      if (normalizedPurpose === "venue_registration") {
+        await registrationGrant(normalizedEmail, "email");
+        return NextResponse.json({ success: true });
+      }
+
+      // visitor_login: proof of email ownership only; no session, no grant.
+      return NextResponse.json({ success: true });
+    }
 
     if (!phone || !purpose || !code) {
       return NextResponse.json({ error: "Phone, purpose, and code are required." }, { status: 400 });
     }
 
     const normalizedPhone = phoneSchema.parse(String(phone));
-    const normalizedPurpose = String(purpose) as OtpPurpose;
-    const normalizedCode = String(code);
-    if (!["operator_login", "venue_registration"].includes(normalizedPurpose)) return NextResponse.json({ error: "Unsupported OTP purpose" }, { status: 400 });
     await limit("otp-verify", normalizedPhone, 8, 600);
 
     const verified = await verifyOtp(normalizedPhone, normalizedPurpose, normalizedCode);
@@ -98,7 +155,12 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    await registrationGrant(normalizedPhone);
+    if (normalizedPurpose === "venue_registration") {
+      await registrationGrant(normalizedPhone);
+      return NextResponse.json({ success: true });
+    }
+
+    // visitor_login: proof of phone ownership only; no session, no grant.
     return NextResponse.json({ success: true });
   } catch (error) {
     return failure(error);

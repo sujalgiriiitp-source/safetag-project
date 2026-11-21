@@ -2,7 +2,6 @@ import {
   Deposit,
   MarketStat,
   Operator,
-  Testimonial,
   Venue,
   VenueType,
   VenueTypeMeta
@@ -187,32 +186,17 @@ export const SOLUTION_POINTS = [
 ];
 
 export const COMPETITOR_ROWS = [
-  ["Hardware cost", "Rs 1-2 lakh per unit", "Zero hardware, web app only"],
+  // NOTE: hardware-cost row removed (2026-11-21) — the "Rs 1-2 lakh per unit"
+// competitor figure was unverified. Do not re-add without a source.
   ["Go-live speed", "Installation required", "Same-week launch"],
   ["Ideal footprint", "Large venues only", "Tier-2, tier-3, exam centers, mandirs"],
   ["Operator workflow", "Custom devices needed", "Any phone, tablet, or laptop"]
 ];
 
-export const TESTIMONIALS: Testimonial[] = [
-  {
-    name: "Sajid Khan",
-    role: "Exam Center Coordinator, Lucknow",
-    quote:
-      "Students aur parents dono ko WhatsApp receipt milti hai, isliye panic calls almost band ho gaye."
-  },
-  {
-    name: "Ritu Sharma",
-    role: "Temple Operations Lead, Ayodhya",
-    quote:
-      "Manual slips ke jagah photo proof aur QR aane se trust turant improve hua."
-  },
-  {
-    name: "Arjun Nair",
-    role: "Wildlife Gate Manager, Ramnagar",
-    quote:
-      "No hardware, no counter rebuild. Existing staff ne ek din mein system adopt kar liya."
-  }
-];
+// NOTE: Testimonials were removed (2026-11-21) — the previous entries named
+// real-sounding people/venues with no verified source. The landing page now
+// states testimonials will only be published after a documented pilot,
+// with permission. Do not re-add invented endorsements.
 
 export const PITCH_COPY = {
   problem:
@@ -482,6 +466,7 @@ export const SEED_VENUES: SeedVenue[] = [
 export const SEED_OPERATORS: SeedOperator[] = [
   {
     name: "Anubhav Singh",
+    email: "anubhav.singh@safetag.local",
     phone: "+919811110001",
     venueSeedKey: "exam-st-xavier",
     role: "operator",
@@ -490,6 +475,7 @@ export const SEED_OPERATORS: SeedOperator[] = [
   },
   {
     name: "Megha Verma",
+    email: "megha.verma@safetag.local",
     phone: "+919811110002",
     venueSeedKey: "exam-st-xavier",
     role: "admin",
@@ -498,6 +484,7 @@ export const SEED_OPERATORS: SeedOperator[] = [
   },
   {
     name: "Niharika Bansal",
+    email: "niharika.bansal@safetag.local",
     phone: "+919811110003",
     venueSeedKey: "exam-dps-delhi",
     role: "admin",
@@ -506,6 +493,7 @@ export const SEED_OPERATORS: SeedOperator[] = [
   },
   {
     name: "Rohit Kumar",
+    email: "rohit.kumar@safetag.local",
     phone: "+919811110004",
     venueSeedKey: "exam-kv-patna",
     role: "operator",
@@ -514,6 +502,7 @@ export const SEED_OPERATORS: SeedOperator[] = [
   },
   {
     name: "Shivam Tiwari",
+    email: "shivam.tiwari@safetag.local",
     phone: "+919811110005",
     venueSeedKey: "temple-kashi",
     role: "admin",
@@ -522,6 +511,7 @@ export const SEED_OPERATORS: SeedOperator[] = [
   },
   {
     name: "Mahima Gupta",
+    email: "mahima.gupta@safetag.local",
     phone: "+919811110006",
     venueSeedKey: "temple-ram-mandir",
     role: "operator",

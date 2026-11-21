@@ -1,3 +1,10 @@
+/**
+ * OPTIONAL legacy OTP provider (Twilio Verify SMS + WhatsApp alerts).
+ * Active only when OTP_PROVIDER=twilio. The default OTP channel is Gmail
+ * email (lib/email-otp.ts), which is free. Nothing in the active email path
+ * imports this file. Keep Twilio credentials configured only if the paid
+ * SMS path is deliberately enabled.
+ */
 import Twilio from "twilio";
 import { OtpPurpose } from "@/types";
 import { isDemoMode } from "@/lib/demo-mode";

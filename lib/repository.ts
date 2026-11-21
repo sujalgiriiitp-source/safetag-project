@@ -232,6 +232,7 @@ function normalizeOperator(doc: any): Operator {
     _id: doc._id.toString(),
     name: doc.name,
     phone: doc.phone,
+    email: doc.email,
     venueId: doc.venueId.toString(),
     role: doc.role,
     isActive: Boolean(doc.isActive),
@@ -408,7 +409,7 @@ export async function createVenueRegistration(input: VenueRegistrationInput) {
     pincode: input.pincode,
     contactName: input.contactName,
     contactPhone: input.contactPhone,
-    contactEmail: "",
+    contactEmail: input.contactEmail,
     logoUrl: "/icons/safetag-icon.svg",
     customItemCategories: DEFAULT_ITEM_CATEGORIES[input.type],
     customInstructions: DEFAULT_INSTRUCTIONS[input.type],
@@ -433,6 +434,7 @@ export async function createVenueRegistration(input: VenueRegistrationInput) {
       _id: crypto.randomUUID(),
       name: input.contactName,
       phone: input.contactPhone,
+      email: input.contactEmail,
       venueId: venue._id,
       role: "admin",
       isActive: true,
@@ -447,6 +449,7 @@ export async function createVenueRegistration(input: VenueRegistrationInput) {
   await OperatorModel.create({
     name: input.contactName,
     phone: input.contactPhone,
+    email: input.contactEmail,
     venueId: createdVenue._id,
     role: "admin",
     isActive: true,
@@ -528,6 +531,17 @@ export async function getOperatorByPhone(phone: string) {
 
   await ensureSeedData();
   const operator = await OperatorModel.findOne({ phone, isActive: true });
+  return operator ? normalizeOperator(operator) : null;
+}
+
+export async function getOperatorByEmail(email: string) {
+  const normalized = email.trim().toLowerCase();
+  if (!isMongoConfigured()) {
+    return getMockStore().operators.find((operator) => operator.email?.toLowerCase() === normalized && operator.isActive) ?? null;
+  }
+
+  await ensureSeedData();
+  const operator = await OperatorModel.findOne({ email: normalized, isActive: true });
   return operator ? normalizeOperator(operator) : null;
 }
 

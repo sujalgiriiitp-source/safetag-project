@@ -68,5 +68,5 @@ npm run typecheck
 npm run build
 ```
 
-Outside explicit local demo mode, MongoDB is required and missing configuration fails closed. Staff OTP requires Twilio Verify; outbound pilot notifications stay disabled until approved sender/templates, consent and callbacks are configured. The existing seed command is development-only and must not be used to fabricate production venues, operators or traction.
+Outside explicit local demo mode, MongoDB is required and missing configuration fails closed. Staff login uses a 6-digit email OTP by default (OTP_PROVIDER=email) sent via Gmail SMTP — set GMAIL_USER and a Gmail App Password (Google Account → Security → 2-Step Verification → App passwords), plus PLATFORM_ADMIN_EMAILS for the platform admin. Twilio Verify SMS remains available as an optional legacy provider (OTP_PROVIDER=twilio). Outbound pilot notifications stay disabled until approved sender/templates, consent and callbacks are configured. The existing seed command is development-only and must not be used to fabricate production venues, operators or traction.
 # safetag-project

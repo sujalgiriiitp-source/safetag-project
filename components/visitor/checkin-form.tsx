@@ -16,7 +16,7 @@ import { Select } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
 import { ItemDetector } from "@/components/ai/item-detector";
-import { readApiJson } from "@/lib/api";
+import { getClientOtpProvider, otpErrorMessage, readApiJson } from "@/lib/api";
 
 const steps = [
   { title: "Select venue type", icon: ShieldCheck },
@@ -30,6 +30,8 @@ const steps = [
 
 export function CheckinForm({ venues }: { venues: Venue[] }) {
   const router = useRouter();
+  const otpProvider = getClientOtpProvider();
+  const isEmailMode = otpProvider === "email";
   const [step, setStep] = useState(0);
   const [venueType, setVenueType] = useState<VenueType | "">("");
   const [city, setCity] = useState("");
@@ -40,6 +42,7 @@ export function CheckinForm({ venues }: { venues: Venue[] }) {
   const [otpCode, setOtpCode] = useState("");
   const [otpSent, setOtpSent] = useState(false);
   const [otpVerified, setOtpVerified] = useState(false);
+  const [otpError, setOtpError] = useState("");
   const [items, setItems] = useState<string[]>([]);
   const [aiDetectedItems, setAiDetectedItems] = useState<string[]>([]);
   const [imageBase64, setImageBase64] = useState("");
@@ -68,23 +71,31 @@ export function CheckinForm({ venues }: { venues: Venue[] }) {
   }
 
   async function handleSendOtp() {
-    if (!visitorPhone) {
-      toast.error("Phone number required");
+    if (isEmailMode) {
+      if (!visitorEmail) {
+        setOtpError("Email address is required to receive the verification code.");
+        return;
+      }
+    } else if (!visitorPhone) {
+      setOtpError("Phone number required");
       return;
     }
 
     setSendingOtp(true);
+    setOtpError("");
     try {
       const response = await fetch("/api/auth/request-otp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone: visitorPhone, purpose: "visitor_login" })
+        body: JSON.stringify({ ...(isEmailMode ? { email: visitorEmail } : { phone: visitorPhone }), purpose: "visitor_login" })
       });
       await readApiJson(response, "Failed to send OTP");
       setOtpSent(true);
-      toast.success("OTP sent successfully");
+      toast.success(isEmailMode ? "Verification code sent to your email" : "OTP sent successfully");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Could not send OTP");
+      const message = otpErrorMessage(error, "Could not send OTP");
+      setOtpError(message);
+      toast.error(message);
     } finally {
       setSendingOtp(false);
     }
@@ -92,17 +103,20 @@ export function CheckinForm({ venues }: { venues: Venue[] }) {
 
   async function handleVerifyOtp() {
     setVerifyingOtp(true);
+    setOtpError("");
     try {
       const response = await fetch("/api/auth/verify-otp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone: visitorPhone, purpose: "visitor_login", code: otpCode })
+        body: JSON.stringify({ ...(isEmailMode ? { email: visitorEmail } : { phone: visitorPhone }), purpose: "visitor_login", code: otpCode })
       });
       await readApiJson(response, "Invalid OTP");
       setOtpVerified(true);
-      toast.success("Phone verified");
+      toast.success(isEmailMode ? "Email verified" : "Phone verified");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "OTP verification failed");
+      const message = otpErrorMessage(error, "OTP verification failed");
+      setOtpError(message);
+      toast.error(message);
     } finally {
       setVerifyingOtp(false);
     }
@@ -268,7 +282,7 @@ export function CheckinForm({ venues }: { venues: Venue[] }) {
                   />
                 </div>
                 <div className="grid gap-2">
-                  <Label htmlFor="visitorEmail">Email (optional)</Label>
+                  <Label htmlFor="visitorEmail">{isEmailMode ? "Email (verification code comes here)" : "Email (optional)"}</Label>
                   <Input
                     id="visitorEmail"
                     type="email"
@@ -281,20 +295,27 @@ export function CheckinForm({ venues }: { venues: Venue[] }) {
 
               <div className="rounded-3xl border p-5">
                 <div className="flex flex-wrap items-center gap-3">
-                  <Button type="button" onClick={handleSendOtp} disabled={sendingOtp}>
+                  <Button type="button" onClick={handleSendOtp} disabled={sendingOtp || (isEmailMode ? !visitorEmail : !visitorPhone)}>
                     {sendingOtp ? <Spinner /> : null}
-                    Send OTP
+                    {sendingOtp ? "Sending…" : isEmailMode ? "Send email code" : "Send OTP"}
                   </Button>
                   <Badge variant={otpVerified ? "success" : otpSent ? "warning" : "secondary"}>
-                    {otpVerified ? "Verified" : otpSent ? "OTP sent" : "Awaiting OTP"}
+                    {otpVerified ? "Verified" : otpSent ? (isEmailMode ? "Code sent — check your email" : "OTP sent") : "Awaiting OTP"}
                   </Badge>
                 </div>
+                {otpError ? (
+                  <p role="alert" className="mt-4 rounded-lg border border-red-300 bg-red-50 p-3 text-sm font-medium text-red-800">
+                    {otpError}
+                  </p>
+                ) : null}
                 <div className="mt-4 flex flex-col gap-3 sm:flex-row">
                   <Input
-                    placeholder="Enter 6-digit OTP"
+                    placeholder="Enter 6-digit code"
                     value={otpCode}
                     onChange={(event) => setOtpCode(event.target.value)}
                     maxLength={6}
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
                   />
                   <Button
                     type="button"
@@ -303,7 +324,7 @@ export function CheckinForm({ venues }: { venues: Venue[] }) {
                     disabled={!otpSent || verifyingOtp}
                   >
                     {verifyingOtp ? <Spinner /> : null}
-                    Verify
+                    {verifyingOtp ? "Verifying…" : "Verify"}
                   </Button>
                 </div>
               </div>
@@ -445,7 +466,7 @@ export function CheckinForm({ venues }: { venues: Venue[] }) {
           <div>
             <p className="text-sm text-muted-foreground">Visitor verification</p>
             <Badge variant={otpVerified ? "success" : "warning"}>
-              {otpVerified ? "Phone verified" : "OTP pending"}
+              {otpVerified ? (isEmailMode ? "Email verified" : "Phone verified") : "OTP pending"}
             </Badge>
           </div>
           <div>

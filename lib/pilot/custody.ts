@@ -11,6 +11,7 @@ import { OperatorModel } from "@/models/Operator";
 import { AssetModel } from "@/models/PilotAsset";
 import { CounterModel } from "@/models/Counter";
 import { hash, idSchema, keySchema, phone, PilotError, token } from "@/lib/pilot/security";
+import { getOtpProvider } from "@/lib/otp-provider";
 
 export const itemSchema = z.object({
   name: z.string().trim().min(1).max(80), quantity: z.number().int().min(1).max(20),
@@ -238,12 +239,18 @@ export async function saveOperations(actor: AuthSession, input: unknown) {
 
 export async function staffAction(actor: AuthSession, input: unknown) {
   const { actor: currentActor } = await authorize(actor); requireManager(currentActor);
+  const email = z.string().trim().toLowerCase().email().max(254);
   const body = z.discriminatedUnion("action", [
-    z.object({ action: z.literal("invite"), phone, name: z.string().min(2).max(100), role: z.enum(["operator", "admin"]) }),
+    z.object({ action: z.literal("invite"), phone, email: z.union([z.literal(""), email]).default(""), name: z.string().min(2).max(100), role: z.enum(["operator", "admin"]) }),
     z.object({ action: z.literal("revoke"), operatorId: z.string().min(1).max(100) }),
     z.object({ action: z.literal("role"), operatorId: z.string().min(1).max(100), role: z.enum(["operator", "admin"]) })
   ]).parse(input);
   if (body.action === "invite") {
+    // Email-OTP mode logs staff in by email, so the invite must carry one.
+    // The phone is still required: it drives the one-phone-one-venue binding.
+    if (getOtpProvider() === "email" && !body.email) {
+      throw new PilotError(400, "INVITE_EMAIL", "Staff email is required when email login is enabled");
+    }
     const raw = randomBytes(32).toString("base64url");
     await InviteModel.create({ _id: hash(raw), venueId: actor.venueId, ...body, expiresAt: new Date(Date.now() + 48 * 60 * 60 * 1000) });
     await AuditModel.create({ action: "STAFF_INVITED", actor: actor.operatorId, venueId: actor.venueId, at: new Date(), reason: `Role ${body.role}` });
@@ -256,6 +263,34 @@ export async function staffAction(actor: AuthSession, input: unknown) {
   await SessionModel.deleteMany({ operatorId: body.operatorId });
   await AuditModel.create({ action: `STAFF_${body.action.toUpperCase()}`, actor: actor.operatorId, venueId: actor.venueId, at: new Date(), reason: "Manager access change" });
   return { success: true };
+}
+
+/**
+ * Email-mode invite acceptance. The invite is matched on the verified email;
+ * the phone stored on the invite still drives the one-phone-one-venue
+ * StaffBinding, so the binding invariant is unchanged. Both identifiers are
+ * stored on the operator.
+ */
+export async function acceptInviteByEmail(inviteToken: string, verifiedEmail: string) {
+  await connectToDatabase();
+  const email = verifiedEmail.trim().toLowerCase();
+  const invitation = await InviteModel.findOne({ _id: hash(inviteToken), email, expiresAt: { $gt: new Date() } });
+  if (!invitation) throw new PilotError(403, "INVITATION", "Invitation expired or email does not match");
+  const verifiedPhone = invitation.phone as string;
+  const other = await OperatorModel.findOne({ phone: verifiedPhone, venueId: { $ne: invitation.venueId }, isActive: true });
+  if (other) throw new PilotError(409, "VENUE", "This phone already belongs to another venue");
+  const existing = await OperatorModel.findOne({ phone: verifiedPhone, venueId: invitation.venueId });
+  const binding = await StaffBindingModel.findOneAndUpdate({ _id: hash(verifiedPhone) }, {
+    $setOnInsert: { venueId: invitation.venueId, operatorId: existing?._id.toString() || new Types.ObjectId().toString() }
+  }, { upsert: true, new: true });
+  if (binding.venueId !== invitation.venueId) throw new PilotError(409, "VENUE", "Phone belongs to another venue. A supervised transfer is required");
+  const consumed = await InviteModel.findOneAndDelete({ _id: invitation._id, email, expiresAt: { $gt: new Date() } });
+  if (!consumed) throw new PilotError(409, "INVITATION", "Invitation already used or expired");
+  const operator = await OperatorModel.findOneAndUpdate({ _id: binding.operatorId }, {
+    phone: verifiedPhone, email, venueId: invitation.venueId, name: invitation.name, role: invitation.role, isActive: true
+  }, { upsert: true, new: true });
+  await SessionModel.deleteMany({ operatorId: operator._id.toString() });
+  return operator;
 }
 
 export async function acceptInvite(inviteToken: string, verifiedPhone: string) {

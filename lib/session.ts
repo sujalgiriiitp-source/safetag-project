@@ -13,8 +13,10 @@ declare global { var safeTagPilotDemoSessions: Map<string, { session: AuthSessio
 const demos = () => (global.safeTagPilotDemoSessions ??= new Map());
 
 export function isPlatformAdmin(session: AuthSession | null) {
-  const allowlist = (process.env.PLATFORM_ADMIN_PHONES || "").split(",").map((value) => value.trim());
-  return Boolean(session?.platformAdmin && allowlist.includes(session.phone));
+  if (!session?.platformAdmin) return false;
+  const phones = (process.env.PLATFORM_ADMIN_PHONES || "").split(",").map((value) => value.trim());
+  const emails = (process.env.PLATFORM_ADMIN_EMAILS || "").split(",").map((value) => value.trim().toLowerCase());
+  return phones.includes(session.phone) || (Boolean(session.email) && emails.includes(session.email as string));
 }
 
 /** Opaque, server-revocable session; the cookie never contains a role or phone. */

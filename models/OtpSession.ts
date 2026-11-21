@@ -2,11 +2,16 @@ import { Schema, model, models } from "mongoose";
 
 const OtpSessionSchema = new Schema(
   {
-    phone: { type: String, required: true, index: true },
-    otp: { type: String, required: true },
+    // Legacy Twilio path (phone-keyed, plaintext otp) — kept for the
+    // optional twilio provider. The active email path uses email + otpHash.
+    phone: { type: String, required: false, index: true },
+    email: { type: String, required: false, index: true },
+    otp: { type: String, required: false },
+    otpHash: { type: String, required: false },
     purpose: { type: String, required: true },
     expiresAt: { type: Date, required: true },
-    used: { type: Boolean, default: false }
+    used: { type: Boolean, default: false },
+    attempts: { type: Number, default: 0 }
   },
   { timestamps: true }
 );
