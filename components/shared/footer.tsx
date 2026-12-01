@@ -1,5 +1,9 @@
 import Link from "next/link";
-import { Instagram, Linkedin, ShieldCheck, Twitter } from "lucide-react";
+import { Instagram, Linkedin, Mail, ShieldCheck } from "lucide-react";
+
+const contactEmail = "teamsafetag@gmail.com";
+const instagramUrl = "https://instagram.com/teamsafetag";
+const linkedinUrl = "https://www.linkedin.com/in/sujal-giri-9501253a0";
 
 const footerColumns = [
   {
@@ -44,6 +48,10 @@ export function Footer() {
           <p className="mt-4 max-w-xs text-sm leading-6 text-slate-500">
             Hardware-free secure storage for temples, exam centers, parks, museums and more.
           </p>
+          <a href={`mailto:${contactEmail}`} className="mt-4 inline-flex items-center gap-2 text-sm font-semibold text-slate-700 transition-colors hover:text-blue-600">
+            <Mail className="size-4" />
+            {contactEmail}
+          </a>
           <p className="mt-4 text-sm font-semibold text-slate-700">Made with ❤️ in India 🇮🇳</p>
         </div>
 
@@ -64,13 +72,13 @@ export function Footer() {
         <div className="mx-auto flex max-w-6xl flex-col gap-4 px-6 py-5 text-sm text-slate-500 md:flex-row md:items-center md:justify-between">
           <p>© 2026 SafeTag | All rights reserved</p>
           <div className="flex gap-3">
-            <a href="https://x.com" target="_blank" rel="noreferrer" className="rounded-full border border-slate-200 p-2 transition-colors hover:border-blue-300 hover:text-blue-600" aria-label="SafeTag on X">
-              <Twitter className="size-4" />
+            <a href={`mailto:${contactEmail}`} className="rounded-full border border-slate-200 p-2 transition-colors hover:border-blue-300 hover:text-blue-600" aria-label="Email SafeTag">
+              <Mail className="size-4" />
             </a>
-            <a href="https://linkedin.com" target="_blank" rel="noreferrer" className="rounded-full border border-slate-200 p-2 transition-colors hover:border-blue-300 hover:text-blue-600" aria-label="SafeTag on LinkedIn">
+            <a href={linkedinUrl} target="_blank" rel="noreferrer" className="rounded-full border border-slate-200 p-2 transition-colors hover:border-blue-300 hover:text-blue-600" aria-label="SafeTag on LinkedIn">
               <Linkedin className="size-4" />
             </a>
-            <a href="https://instagram.com" target="_blank" rel="noreferrer" className="rounded-full border border-slate-200 p-2 transition-colors hover:border-blue-300 hover:text-blue-600" aria-label="SafeTag on Instagram">
+            <a href={instagramUrl} target="_blank" rel="noreferrer" className="rounded-full border border-slate-200 p-2 transition-colors hover:border-blue-300 hover:text-blue-600" aria-label="SafeTag on Instagram">
               <Instagram className="size-4" />
             </a>
           </div>
