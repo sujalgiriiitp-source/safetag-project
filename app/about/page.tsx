@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Mail, MessageCircle, QrCode, ShieldCheck, Sparkles } from "lucide-react";
+import { Instagram, Linkedin, Mail, MessageCircle, QrCode, ShieldCheck, Sparkles } from "lucide-react";
 import { Footer } from "@/components/shared/footer";
 import { Navbar } from "@/components/shared/navbar";
 import { Button } from "@/components/ui/button";
@@ -20,7 +20,7 @@ export default function AboutPage() {
     "@type": "Organization",
     name: "SafeTag",
     url: "https://safetag.vercel.app",
-    email: "safetag.in@gmail.com",
+    email: "teamsafetag@gmail.com",
     founder: {
       "@type": "Person",
       name: "Sujal Giri"
@@ -116,13 +116,21 @@ export default function AboutPage() {
             <p className="text-xs font-semibold uppercase tracking-[0.24em] text-blue-300">Contact</p>
             <h2 className="mt-3 text-4xl font-black">Let’s make your venue safer</h2>
             <div className="mt-8 grid gap-4">
-              <a href="mailto:safetag.in@gmail.com" className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/5 p-4 text-sm font-semibold text-slate-100">
+              <a href="mailto:teamsafetag@gmail.com" className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/5 p-4 text-sm font-semibold text-slate-100">
                 <Mail className="size-5 text-emerald-400" />
-                safetag.in@gmail.com
+                teamsafetag@gmail.com
               </a>
               <a href="https://wa.me/916306601592" target="_blank" rel="noreferrer" className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/5 p-4 text-sm font-semibold text-slate-100">
                 <MessageCircle className="size-5 text-emerald-400" />
                 Chat on WhatsApp
+              </a>
+              <a href="https://instagram.com/teamsafetag" target="_blank" rel="noreferrer" className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/5 p-4 text-sm font-semibold text-slate-100">
+                <Instagram className="size-5 text-emerald-400" />
+                @teamsafetag on Instagram
+              </a>
+              <a href="https://www.linkedin.com/in/sujal-giri-9501253a0" target="_blank" rel="noreferrer" className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/5 p-4 text-sm font-semibold text-slate-100">
+                <Linkedin className="size-5 text-emerald-400" />
+                Sujal Giri on LinkedIn
               </a>
               <div className="flex flex-wrap gap-3">
                 <Button asChild className="rounded-xl bg-blue-600 hover:bg-blue-700">
@@ -132,7 +140,6 @@ export default function AboutPage() {
                   <Link href="/nearby">Find operators</Link>
                 </Button>
               </div>
-              <p className="text-sm text-slate-400">LinkedIn and Twitter links will be connected before public launch.</p>
             </div>
           </div>
         </section>
