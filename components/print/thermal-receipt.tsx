@@ -89,7 +89,7 @@ export function ThermalReceipt({ deposit, venue }: { deposit: Deposit; venue: Ve
             <span className="font-semibold">Date:</span> {formatDateTime(deposit.checkInTime)}
           </p>
           <p className="text-center font-medium">Show this slip to collect your items</p>
-          <p className="text-center">safetag.in</p>
+          <p className="text-center">teamsafetag.me</p>
         </div>
 
         <div className="mt-6 flex justify-center print:hidden">
