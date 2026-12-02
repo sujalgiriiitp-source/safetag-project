@@ -36,7 +36,7 @@ export function ReceiptCard({
   const whatsappHref = `https://wa.me/?text=${encodeURIComponent(
     `Your SafeTag receipt 🔐\nToken: ${deposit.tokenId}\nVenue: ${venue.name}, ${venue.city}\nItems: ${deposit.itemsList.join(
       ", "
-    )}\nCollect your items with this QR slip.\nsafetag.in`
+    )}\nCollect your items with this QR slip.\nteamsafetag.me`
   )}`;
   const guardianMessagePreview = deposit.guardianPhone
     ? buildGuardianAlertMessage({
@@ -46,7 +46,7 @@ export function ReceiptCard({
         itemsList: deposit.itemsList,
         tokenId: deposit.tokenId,
         checkInTime: deposit.checkInTime,
-        appUrl: process.env.NEXT_PUBLIC_APP_URL || "https://safetag.in"
+        appUrl: process.env.NEXT_PUBLIC_APP_URL || "https://www.teamsafetag.me"
       })
         .split("\n")
         .slice(0, 6)
