@@ -6,7 +6,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { ServiceWorkerRegister } from "@/components/shared/service-worker-register";
 
 export const metadata: Metadata = {
-  metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL || "https://safetag.vercel.app"),
+  metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL || "https://www.teamsafetag.me"),
   title: "SafeTag — Secure Belongings | Temples, Exam Centers, Parks",
   description:
     "India's first QR-based secure deposit system. Zero hardware, instant QR receipts, WhatsApp alerts. For temples, exam centers, national parks and museums.",
@@ -20,7 +20,7 @@ export const metadata: Metadata = {
   openGraph: {
     title: "SafeTag — Apna Saman Surakshit Rakho",
     description: "Hardware-free secure deposit system for India's venues",
-    url: "https://safetag.vercel.app",
+    url: "https://www.teamsafetag.me",
     siteName: "SafeTag",
     locale: "en_IN",
     type: "website"
