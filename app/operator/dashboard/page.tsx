@@ -24,7 +24,7 @@ export default async function OperatorDashboardPage() {
   const recent = deposits.slice(0, 3);
   const demoMode = isDemoMode();
   const shareText = encodeURIComponent(
-    `I'm using SafeTag for secure deposit management at ${venue?.name ?? "my venue"}. Join us: safetag.vercel.app`
+    `I'm using SafeTag for secure deposit management at ${venue?.name ?? "my venue"}. Join us: teamsafetag.me`
   );
 
   return (
