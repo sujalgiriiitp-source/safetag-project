@@ -3,7 +3,7 @@ import { Instagram, Linkedin, Mail, ShieldCheck } from "lucide-react";
 
 const contactEmail = "teamsafetag@gmail.com";
 const instagramUrl = "https://instagram.com/teamsafetag";
-const linkedinUrl = "https://www.linkedin.com/in/sujal-giri-9501253a0";
+const linkedinUrl = "https://www.linkedin.com/company/safetag-project/";
 
 const footerColumns = [
   {
