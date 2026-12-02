@@ -19,7 +19,7 @@ export default function AboutPage() {
     "@context": "https://schema.org",
     "@type": "Organization",
     name: "SafeTag",
-    url: "https://safetag.vercel.app",
+    url: "https://www.teamsafetag.me",
     email: "teamsafetag@gmail.com",
     founder: {
       "@type": "Person",
@@ -128,7 +128,7 @@ export default function AboutPage() {
                 <Instagram className="size-5 text-emerald-400" />
                 @teamsafetag on Instagram
               </a>
-              <a href="https://www.linkedin.com/in/sujal-giri-9501253a0" target="_blank" rel="noreferrer" className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/5 p-4 text-sm font-semibold text-slate-100">
+              <a href="https://www.linkedin.com/company/safetag-project/" target="_blank" rel="noreferrer" className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/5 p-4 text-sm font-semibold text-slate-100">
                 <Linkedin className="size-5 text-emerald-400" />
                 Sujal Giri on LinkedIn
               </a>
