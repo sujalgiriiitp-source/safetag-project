@@ -43,7 +43,7 @@ function formatIndiaDateTime(value: string | Date) {
 }
 
 function getReceiptUrl(tokenId: string) {
-  const base = process.env.NEXT_PUBLIC_APP_URL?.trim() || "https://safetag.vercel.app";
+  const base = process.env.NEXT_PUBLIC_APP_URL?.trim() || "https://www.teamsafetag.me";
   return `${base}/receipt/${tokenId}`;
 }
 
@@ -171,7 +171,7 @@ collect kar liya hai.
 
 SafeTag use karne ka shukriya! 🙏
 
-_safetag.vercel.app_`;
+_www.teamsafetag.me_`;
 
   await notify({
     phones: [...recipients.visitor, ...recipients.guardian],
