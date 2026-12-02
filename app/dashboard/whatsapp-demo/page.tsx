@@ -57,7 +57,7 @@ function createDemoDeposit(venue: Venue, guardianPhone: string, operatorPhone: s
     photoMismatchAlert: false,
     status: "in_custody",
     checkedInByPhone: operatorPhone,
-    shortUrl: "https://safetag.in/r/demo",
+    shortUrl: "https://www.teamsafetag.me/r/demo",
     receiptPdfUrl: "",
     checkInTime: now,
     createdAt: now
@@ -73,7 +73,7 @@ export default async function WhatsAppDemoPage() {
 
   const deposits = await getDeposits({ venueId: session.venueId });
   const todayDeposits = deposits.filter((deposit) => deposit.guardianPhone && isTodayInIndia(deposit.createdAt));
-  const baseUrl = process.env.NEXT_PUBLIC_APP_URL || "https://safetag.in";
+  const baseUrl = process.env.NEXT_PUBLIC_APP_URL || "https://www.teamsafetag.me";
   const sampleGuardianPhone =
     todayDeposits[0]?.guardianPhone || venue.contactPhone || "+919800000111";
   const sampleDeposit = todayDeposits[0] ?? createDemoDeposit(venue, sampleGuardianPhone, session.phone);
