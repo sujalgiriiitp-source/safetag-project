@@ -12,7 +12,7 @@ import { AssetModel } from "@/models/PilotAsset";
 import { CounterModel } from "@/models/Counter";
 import { hash, idSchema, keySchema, phone, PilotError, token } from "@/lib/pilot/security";
 import { getOtpProvider } from "@/lib/otp-provider";
-import { sendDepositConfirmationEmails } from "@/lib/pilot/deposit-email";
+import { sendDepositConfirmationEmails, sendReturnConfirmationEmails } from "@/lib/pilot/deposit-email";
 
 export const itemSchema = z.object({
   name: z.string().trim().min(1).max(80), quantity: z.number().int().min(1).max(20),
@@ -171,7 +171,8 @@ export async function returnCustody(actor: AuthSession, id: string, input: unkno
   const body = z.object({ requestKey: keySchema, collectionCode: z.string().min(1).max(100), physicalHandover: z.literal(true), itemsVerified: z.literal(true) }).strict().parse(input);
   const record = await findCustody(actor, id);
   // A lost-response retry is a replay, not another successful handover.
-  if (record.state === "RETURNED" && record.returnRequestKey === body.requestKey && record.returnedBy === actor.operatorId) return { record: custodyView(record), replayed: true };
+  // No email resend on replay.
+  if (record.state === "RETURNED" && record.returnRequestKey === body.requestKey && record.returnedBy === actor.operatorId) return { record: custodyView(record), replayed: true, email: { sentTo: [], failed: [] } };
   if (record.state !== "STORED") throw new PilotError(409, "ALREADY_RETURNED_OR_NOT_STORED", "Already returned or not stored / Dobara return nahi ho sakta");
   if (record.incident) throw new PilotError(409, "INCIDENT", "Manager must resolve the open incident first");
   if (record.paymentState === "pending") throw new PilotError(409, "PAYMENT_PENDING", "Record payment or manager waiver before return");
@@ -183,7 +184,24 @@ export async function returnCustody(actor: AuthSession, id: string, input: unkno
     $push: { events: { action: "RETURNED", actor: actor.operatorId, at: new Date(), reason: "Collection coupon and item/photo/condition comparison verified; physical handover confirmed" }, outbox: { $each: jobs(record, "returned") } }
   }, { new: true }).lean();
   if (!updated) throw new PilotError(409, "COLLECTION", "Invalid, replaced or already-used collection code");
-  return { record: custodyView(updated), replayed: false };
+  // Best-effort return email to the visitor and/or guardian addresses stored
+  // on the record. A failed send never blocks or fails the return; the result
+  // is returned so the counter can show honestly whether the email went out.
+  const venue = await VenueModel.findById(actor.venueId);
+  const email = await sendReturnConfirmationEmails(updated, venue?.name || "SafeTag venue");
+  return { record: custodyView(updated), replayed: false, email };
+}
+
+/**
+ * The CURRENT collection code for a STORED record, for reprinting the
+ * collection coupon. Venue-scoped through findCustody; the code is never
+ * rotated by reading it. Only while STORED — a returned or cancelled record
+ * has no valid coupon.
+ */
+export async function currentCollectionCode(actor: AuthSession, id: string): Promise<string> {
+  const record = await findCustody(actor, id);
+  if (record.state !== "STORED") throw new PilotError(409, "STATE", "Collection code is available only while stored");
+  return token(record.nonce, `collect:${record.collectionVersion}`);
 }
 
 export async function managerAction(actor: AuthSession, id: string, input: unknown) {
