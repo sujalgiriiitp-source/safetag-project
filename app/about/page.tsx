@@ -44,6 +44,9 @@ export default function AboutPage() {
             <p className="mx-auto mt-6 max-w-2xl text-lg leading-8 text-slate-500">
               SafeTag gives every venue a proof-based, hardware-free belongings counter that works with the staff and storage space they already have.
             </p>
+            <p className="mx-auto mt-4 max-w-2xl text-base leading-7 text-slate-500">
+              In short: a visitor leaves a phone or bag at the counter, gets a QR token, and collects it back with the same token — no lockers, no hardware, no app needed.
+            </p>
           </div>
         </section>
 
@@ -78,6 +81,7 @@ export default function AboutPage() {
             <div className="text-center">
               <p className="text-xs font-semibold uppercase tracking-[0.24em] text-blue-600">How we solve it</p>
               <h2 className="mt-3 text-3xl font-black text-slate-900 sm:text-4xl">Software trust for physical counters</h2>
+              <p className="mt-3 max-w-3xl leading-7 text-slate-500">Three things every check-in records: a QR receipt, a photo of the item, and a message when it is returned.</p>
             </div>
             <div className="mt-10 grid gap-5 md:grid-cols-3">
               {[
