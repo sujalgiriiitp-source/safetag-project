@@ -44,6 +44,7 @@ export function PilotWorkspace() {
   const [selected, setSelected] = useState<RecordView | null>(null);
   const [receipt, setReceipt] = useState<{ receiptPath: string; collectionCode: string } | null>(null);
   const [emailStatus, setEmailStatus] = useState<{ sentTo: string[]; failed: string[] } | null>(null);
+  const [returnEmailStatus, setReturnEmailStatus] = useState<{ sentTo: string[]; failed: string[] } | null>(null);
   const [requestKey, setRequestKey] = useState(() => crypto.randomUUID()); const [returnKey, setReturnKey] = useState(() => crypto.randomUUID());
   const [form, setForm] = useState({ visitorName: "", visitorPhone: "", visitorEmail: "", guardianPhone: "", guardianEmail: "", visitorConsent: false, guardianConsent: false });
   const [items, setItems] = useState<CustodyItem[]>([newItem()]);
@@ -85,9 +86,12 @@ export function PilotWorkspace() {
   }
   async function action(body: unknown) {
     if (!selected) return;
-    const result = await send<{ record: RecordView; collectionCode?: string }>(`/api/pilot/deposits/${selected.id}`, body);
+    const result = await send<{ record: RecordView; collectionCode?: string; email?: { sentTo: string[]; failed: string[] } }>(`/api/pilot/deposits/${selected.id}`, body);
     setSelected(result.record);
     if (result.record.state !== selected.state) setVerified(false);
+    // Return emails come back on the return action only — show them with
+    // return wording, distinct from the deposit email line.
+    if ((body as { action?: string })?.action === "return" && result.email) setReturnEmailStatus(result.email);
     if (result.collectionCode) { setReceipt((current) => current ? { ...current, collectionCode: result.collectionCode! } : { receiptPath: "", collectionCode: result.collectionCode! }); setNotice("Old collection coupon invalidated. Give the new coupon only to the verified visitor."); }
     else setNotice("Server confirmed / Record save ho gaya");
   }
@@ -102,7 +106,7 @@ export function PilotWorkspace() {
     await run(async () => {
       const result = await send<{ record: RecordView; receiptPath: string; collectionCode: string; replayed?: boolean; email?: { sentTo: string[]; failed: string[] } }>("/api/pilot/deposits", { ...form, items, requestKey });
       setSelected(result.record); setReceipt(result); setPhotoAsset(""); setLocation(""); setVerified(false);
-      setEmailStatus(result.email ?? null);
+      setEmailStatus(result.email ?? null); setReturnEmailStatus(null);
       if (!result.replayed && stepPhoto) {
         // One photo for the whole flow: upload Step 4's photo now, retry once on failure.
         let savedAssetId = "";
@@ -152,20 +156,22 @@ export function PilotWorkspace() {
     } catch { setAiState("unavailable"); setAiSuggestions([]); }
   }
   async function selectRecord(record: RecordView) {
-    setSelected(record); setReceipt(null); setEmailStatus(null); setPhotoAsset(record.photoPath?.split("/").pop() || "");
+    setSelected(record); setReceipt(null); setEmailStatus(null); setReturnEmailStatus(null); setPhotoAsset(record.photoPath?.split("/").pop() || "");
     // stepPhoto belongs to the in-progress check-in, not to the record picked here —
     // clear it so the store panel never re-sends the wrong visitor's photo.
     setStepPhoto(""); setStepPhotoPreview(""); setAiSuggestions([]); setAiState("idle");
     setCollectionCode(""); setVerified(false); setReturnKey(crypto.randomUUID());
-    const res = await readApiJson<{ receiptPath: string }>(await fetch(`/api/pilot/deposits/${record.id}`), "Receipt unavailable");
-    setReceipt({ receiptPath: res.receiptPath, collectionCode: "" });
+    // Reprint: the GET returns the CURRENT collection code for a STORED record —
+    // use it, so the print button + slip render without rotating the coupon.
+    const res = await readApiJson<{ receiptPath: string; collectionCode?: string }>(await fetch(`/api/pilot/deposits/${record.id}`), "Receipt unavailable");
+    setReceipt({ receiptPath: res.receiptPath, collectionCode: res.collectionCode ?? "" });
   }
   function scan(value: string) {
     const match = value.match(/^STC:([a-f0-9-]{36}):([A-Za-z0-9_-]{43})$/i);
     if (!match) { setError("Scan the separate collection coupon, not the public receipt QR"); setScanning(false); return; }
     run(async () => {
-      const found = await readApiJson<{ record: RecordView; receiptPath: string }>(await fetch(`/api/pilot/deposits/${match[1]}`), "Deposit not found for this venue");
-      setSelected(found.record); setReceipt({ receiptPath: found.receiptPath, collectionCode: "" }); setCollectionCode(match[2]); setVerified(false); setReturnKey(crypto.randomUUID());
+      const found = await readApiJson<{ record: RecordView; receiptPath: string; collectionCode?: string }>(await fetch(`/api/pilot/deposits/${match[1]}`), "Deposit not found for this venue");
+      setSelected(found.record); setReceipt({ receiptPath: found.receiptPath, collectionCode: found.collectionCode ?? "" }); setCollectionCode(match[2]); setVerified(false); setReturnKey(crypto.randomUUID());
       setPhotoAsset(found.record.photoPath?.split("/").pop() || "");
       // stepPhoto belongs to the in-progress check-in, not to the scanned record.
       setStepPhoto(""); setStepPhotoPreview(""); setAiSuggestions([]); setAiState("idle");
@@ -198,6 +204,7 @@ export function PilotWorkspace() {
         {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-red-900"><p>{error}</p>{/not approved yet|was (suspended|rejected)|revoked|no longer exists/i.test(error) && <p className="mt-2 text-sm">Your login worked — this is about your venue, not your code. If your venue was just registered, wait for the SafeTag admin to approve it. If you think you are attached to the wrong venue, write to <a className="font-bold underline" href="mailto:teamsafetag@gmail.com">teamsafetag@gmail.com</a> with your login email and venue name.</p>}<button className="ml-3 mt-2 underline" onClick={() => run(load)}>Retry</button></div>}
         {notice && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-900">{notice}</p>}
         {emailStatus && selected && (emailStatus.sentTo.length > 0 || emailStatus.failed.length > 0) && <p role="status" className={`rounded-xl border p-4 ${emailStatus.failed.length === 0 ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-amber-200 bg-amber-50 text-amber-900"}`}>{emailStatus.sentTo.length > 0 && <>Deposit email bhej diya gaya: {emailStatus.sentTo.join(", ")}.</>}{emailStatus.failed.length > 0 && <> Email nahi bheja ja saka: {emailStatus.failed.join(", ")} — receipt / WhatsApp se details dein.</>}</p>}
+        {returnEmailStatus && selected && (returnEmailStatus.sentTo.length > 0 || returnEmailStatus.failed.length > 0) && <p role="status" className={`rounded-xl border p-4 ${returnEmailStatus.failed.length === 0 ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-amber-200 bg-amber-50 text-amber-900"}`}>{returnEmailStatus.sentTo.length > 0 && <>Return email bhej diya gaya: {returnEmailStatus.sentTo.join(", ")}.</>}{returnEmailStatus.failed.length > 0 && <> Return email nahi bheja ja saka: {returnEmailStatus.failed.join(", ")} — receipt / WhatsApp se details dein.</>}</p>}
         {data && <><section className="grid grid-cols-2 gap-3 lg:grid-cols-4">{["REGISTERED", "STORED", "RETURNED", "CANCELLED"].map((state) => <div key={state} className={`${card} border-l-4 ${state === "STORED" ? "border-l-blue-700" : state === "RETURNED" ? "border-l-emerald-500" : "border-l-slate-300"}`}><p className="text-3xl font-bold">{data.stats.find((entry) => entry._id === state)?.count || 0}</p><p className="text-xs font-bold tracking-wide text-slate-500">{state}</p></div>)}</section>
           <details className={card}><summary className="cursor-pointer font-bold">Integration and shift status</summary><div className="mt-3 grid gap-2 text-sm sm:grid-cols-2">{Object.entries(data.integrations).map(([key, value]) => <p key={key}>{key}: {String(value)}</p>)}<p>Storage: {data.occupied.length} / {data.operations?.locations.length || 0} locations used</p><p>Open incidents: {data.records.filter((r) => r.incident).length} on this page</p><p>At shift change: count occupied bins, reconcile cash, and sign the physical handover register.</p></div></details>
         </>}
@@ -253,7 +260,7 @@ export function PilotWorkspace() {
               {step > 1 && <Button type="button" variant="outline" onClick={() => setStep(step - 1)}>Back</Button>}
               {step < 5 && <Button type="button" className="flex-1" disabled={step === 1 ? !step1Ok || !visitorEmailOk : step === 2 ? !guardianEmailOk : step === 3 ? !step3Ok : step === 4 ? !stepPhoto : false} onClick={() => setStep(step + 1)}>Next</Button>}
             </div>
-            {selected && <button type="button" className="text-sm text-blue-800 underline" onClick={() => { if (!window.confirm("Start a different visitor? Retry the same request after a network error instead.")) return; setRequestKey(crypto.randomUUID()); setForm({ visitorName: "", visitorPhone: "", visitorEmail: "", guardianPhone: "", guardianEmail: "", visitorConsent: false, guardianConsent: false }); setItems([newItem()]); setSelected(null); setReceipt(null); setEmailStatus(null); setStep(1); setStepPhoto(""); setStepPhotoPreview(""); setAiSuggestions([]); setAiState("idle"); setPhotoAsset(""); setLocation(""); }}>Start another visitor</button>}
+            {selected && <button type="button" className="text-sm text-blue-800 underline" onClick={() => { if (!window.confirm("Start a different visitor? Retry the same request after a network error instead.")) return; setRequestKey(crypto.randomUUID()); setForm({ visitorName: "", visitorPhone: "", visitorEmail: "", guardianPhone: "", guardianEmail: "", visitorConsent: false, guardianConsent: false }); setItems([newItem()]); setSelected(null); setReceipt(null); setEmailStatus(null); setReturnEmailStatus(null); setStep(1); setStepPhoto(""); setStepPhotoPreview(""); setAiSuggestions([]); setAiState("idle"); setPhotoAsset(""); setLocation(""); }}>Start another visitor</button>}
           </form>
 
           <section className={`${card} space-y-4`}><h2 className="text-xl font-bold">Storage and verified return</h2>
