@@ -12,6 +12,8 @@ const custodySchema = new Schema<Custody>({
   collectionHash: String, collectionVersion: Number,
   visitorName: String, visitorPhone: String, visitorEmail: String, guardianPhone: String, guardianEmail: String,
   visitorConsent: Boolean, guardianConsent: Boolean, consentAt: Date,
+  idType: String, idHolderName: String, idMasked: String, idHash: String, idConsent: Boolean,
+  idVerifyHash: String, idVerifyExpiresAt: Date,
   items: [{ _id: false, name: String, quantity: Number, condition: String, notes: String }],
   state: { type: String, enum: ["REGISTERED", "STORED", "RETURNED", "CANCELLED"], index: true },
   location: String, photoAsset: String, createdAt: Date, storedAt: Date, returnedAt: Date,
