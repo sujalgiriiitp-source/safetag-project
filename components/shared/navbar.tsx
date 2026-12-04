@@ -1,5 +1,8 @@
+"use client";
+
 import Link from "next/link";
-import { Menu, ShieldCheck } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Menu, ShieldCheck, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/shared/theme-toggle";
 
@@ -11,6 +14,25 @@ const publicLinks = [
 ];
 
 export function Navbar() {
+  const [open, setOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    function onPointerDown(event: PointerEvent) {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) setOpen(false);
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setOpen(false);
+    }
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open ]);
+
   return (
     <header className="sticky top-0 z-40 h-16 border-b border-slate-200 bg-white/85 shadow-sm backdrop-blur-xl">
       <div className="mx-auto flex h-full max-w-6xl items-center justify-between gap-4 px-6">
@@ -42,32 +64,41 @@ export function Navbar() {
             <Link href="/register">Get Started</Link>
           </Button>
 
-          <details className="group relative md:hidden">
-            <summary className="flex size-10 cursor-pointer list-none items-center justify-center rounded-lg border border-slate-200 text-slate-700 marker:hidden">
-              <Menu className="size-5" />
-            </summary>
-            <div className="absolute right-0 top-12 w-72 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl">
-              <nav className="grid gap-1">
-                {[...publicLinks, { href: "/login", label: "Operator Login" }, { href: "/dashboard", label: "Dashboard" }].map((link) => (
-                  <Link
-                    key={link.href}
-                    href={link.href}
-                    className="rounded-lg px-3 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-                  >
-                    {link.label}
-                  </Link>
-                ))}
-              </nav>
-              <div className="mt-4 grid gap-3">
-                <Button asChild variant="outline">
-                  <Link href="/register">For Venues</Link>
-                </Button>
-                <Button asChild>
-                  <Link href="/register">Get Started</Link>
-                </Button>
+          <div className="relative md:hidden" ref={menuRef}>
+            <button
+              type="button"
+              aria-expanded={open}
+              aria-label={open ? "Close menu" : "Open menu"}
+              onClick={() => setOpen((value) => !value)}
+              className="flex size-10 cursor-pointer items-center justify-center rounded-lg border border-slate-200 text-slate-700"
+            >
+              {open ? <X className="size-5" /> : <Menu className="size-5" />}
+            </button>
+            {open && (
+              <div className="absolute right-0 top-12 w-72 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl">
+                <nav className="grid gap-1">
+                  {[...publicLinks, { href: "/login", label: "Operator Login" }, { href: "/dashboard", label: "Dashboard" }].map((link) => (
+                    <Link
+                      key={link.href}
+                      href={link.href}
+                      onClick={() => setOpen(false)}
+                      className="rounded-lg px-3 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      {link.label}
+                    </Link>
+                  ))}
+                </nav>
+                <div className="mt-4 grid gap-3">
+                  <Button asChild variant="outline" onClick={() => setOpen(false)}>
+                    <Link href="/register">For Venues</Link>
+                  </Button>
+                  <Button asChild onClick={() => setOpen(false)}>
+                    <Link href="/register">Get Started</Link>
+                  </Button>
+                </div>
               </div>
-            </div>
-          </details>
+            )}
+          </div>
         </div>
       </div>
     </header>
