@@ -38,6 +38,9 @@ export function OperatorLoginForm({
   const [verifying, setVerifying] = useState(false);
   const [otpError, setOtpError] = useState("");
   const [demoLoginError, setDemoLoginError] = useState("");
+  const [rememberMe, setRememberMe] = useState(false);
+  const [venueNotice, setVenueNotice] = useState("");
+  const [pendingRedirect, setPendingRedirect] = useState("");
 
   async function copyDemoCredential(value: string, label: string) {
     try {
@@ -99,13 +102,24 @@ export function OperatorLoginForm({
   async function verifyCode() {
     setVerifying(true);
     setOtpError("");
+    setVenueNotice("");
+    setPendingRedirect("");
     try {
       const response = await fetch("/api/auth/verify-otp", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...(isEmailMode ? { email: identifier } : { phone: identifier }), purpose: "operator_login", code, totpCode, inviteToken: inviteToken || undefined })
+        body: JSON.stringify({ ...(isEmailMode ? { email: identifier } : { phone: identifier }), purpose: "operator_login", code, totpCode, inviteToken: inviteToken || undefined, rememberMe })
       });
-      const data = await readApiJson<{ redirectTo?: string }>(response, "Could not verify OTP");
+      const data = await readApiJson<{ redirectTo?: string; venue?: { name: string; isApproved: boolean } | null }>(response, "Could not verify OTP");
+      // Login worked, but the operator's venue is still waiting for admin
+      // approval. Say so plainly here instead of dropping them on a
+      // confusing banner — they can still continue to the counter.
+      if (data.venue && !data.venue.isApproved) {
+        setVenueNotice(`Logged in, but your venue “${data.venue.name}” is not approved yet. The SafeTag admin must approve it before staff can use the counter. Contact the SafeTag team at teamsafetag@gmail.com.`);
+        setPendingRedirect(data.redirectTo || "/dashboard");
+        toast.success("Logged in successfully");
+        return;
+      }
       toast.success("Logged in successfully");
       router.push(data.redirectTo || "/dashboard");
       router.refresh();
@@ -307,6 +321,8 @@ export function OperatorLoginForm({
                     Verify and continue
                   </Button>
                   <label className="grid gap-2 text-sm font-medium">Platform admin authenticator code (platform admins only)<Input value={totpCode} onChange={(event) => setTotpCode(event.target.value)} autoComplete="one-time-code" inputMode="numeric" maxLength={6} /></label>
+                  <label className="flex cursor-pointer items-start gap-2 text-sm font-medium"><input type="checkbox" className="mt-0.5 size-4 accent-slate-900" checked={rememberMe} onChange={(event) => setRememberMe(event.target.checked)} /><span>Remember this device for 30 days (platform admin only — the first login still needs the email code + authenticator code)</span></label>
+                  {venueNotice ? (<div role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm font-medium text-amber-950"><p>{venueNotice}</p>{pendingRedirect ? <Button className="mt-3 w-full" onClick={() => { router.push(pendingRedirect); router.refresh(); }}>Continue to my counter</Button> : null}</div>) : null}
                   <label className="grid gap-2 text-sm font-medium">Staff invitation token (first login only)<Input value={inviteToken} onChange={(event) => setInviteToken(event.target.value)} autoComplete="off" /></label>
                 </>
               )}
