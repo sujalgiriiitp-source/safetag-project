@@ -12,6 +12,7 @@ import { AssetModel } from "@/models/PilotAsset";
 import { CounterModel } from "@/models/Counter";
 import { hash, idSchema, keySchema, phone, PilotError, token } from "@/lib/pilot/security";
 import { getOtpProvider } from "@/lib/otp-provider";
+import { sendDepositConfirmationEmails } from "@/lib/pilot/deposit-email";
 
 export const itemSchema = z.object({
   name: z.string().trim().min(1).max(80), quantity: z.number().int().min(1).max(20),
@@ -19,6 +20,7 @@ export const itemSchema = z.object({
 }).strict();
 export const checkinSchema = z.object({
   requestKey: keySchema, visitorName: z.string().trim().min(2).max(100), visitorPhone: phone,
+  visitorEmail: z.union([z.literal(""), z.string().trim().toLowerCase().email().max(254)]).default(""),
   guardianPhone: z.union([z.literal(""), phone]).default(""),
   guardianEmail: z.union([z.literal(""), z.string().trim().toLowerCase().email().max(254)]).default(""),
   visitorConsent: z.boolean().default(false), guardianConsent: z.boolean().default(false),
@@ -79,6 +81,7 @@ export function custodyView(record: Custody) {
   return {
     id: record._id, venueId: record.venueId, receiptNumber: record.receiptNumber,
     visitorName: record.visitorName, visitorPhone: `${record.visitorPhone.slice(0, 3)}******${record.visitorPhone.slice(-2)}`,
+    visitorEmail: record.visitorEmail ? (() => { const [local, domain] = record.visitorEmail.split("@"); return `${(local || "").slice(0, 2)}***@${domain || ""}`; })() : "",
     guardianPhone: record.guardianPhone ? `${record.guardianPhone.slice(0, 3)}******${record.guardianPhone.slice(-2)}` : "",
     guardianEmail: record.guardianEmail ? (() => { const [local, domain] = record.guardianEmail.split("@"); return `${(local || "").slice(0, 2)}***@${domain || ""}`; })() : "",
     items: record.items, state: record.state, location: record.location, createdAt: record.createdAt,
@@ -106,7 +109,7 @@ export async function registerCustody(actor: AuthSession, input: unknown) {
   const existing = await CustodyModel.findOne({ venueId: actor.venueId, requestKey: body.requestKey }).lean();
   if (existing) {
     if (existing.requestHash !== requestHash) throw new PilotError(409, "IDEMPOTENCY", "Request key was already used with different details");
-    return { record: custodyView(existing), ...receiptCredentials(existing), replayed: true };
+    return { record: custodyView(existing), ...receiptCredentials(existing), replayed: true, email: { sentTo: [], failed: [] } };
   }
   const prohibited = new Set(operations!.prohibitedItems.map((value) => value.toLowerCase()));
   if (body.items.some((item) => prohibited.has(item.name.toLowerCase()))) throw new PilotError(400, "PROHIBITED", "A selected item is prohibited at this venue");
@@ -125,7 +128,13 @@ export async function registerCustody(actor: AuthSession, input: unknown) {
     if ((error as { code?: number }).code !== 11000) throw error;
     return registerCustody(actor, body);
   }
-  return { record: custodyView(record), ...receiptCredentials(record), replayed: false };
+  // Best-effort deposit email to the visitor and/or guardian addresses stored
+  // on the record. A failed send never blocks the registration; the result is
+  // returned so the counter can show honestly whether the email went out.
+  const venue = await VenueModel.findById(actor.venueId);
+  const credentials = receiptCredentials(record);
+  const email = await sendDepositConfirmationEmails(record, venue?.name || "SafeTag venue", credentials.collectionCode);
+  return { record: custodyView(record), ...credentials, replayed: false, email };
 }
 
 export async function findCustody(actor: AuthSession, id: string) {
