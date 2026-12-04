@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSessionCookie } from "@/lib/session";
-import { getOperatorByEmail, getOperatorByPhone } from "@/lib/repository";
+import { createSessionCookie, REMEMBER_ME_MAX_AGE } from "@/lib/session";
+import { getOperatorByEmail, getOperatorByPhone, getVenueById } from "@/lib/repository";
 import { verifyOtp } from "@/lib/twilio";
 import { verifyEmailOtp, normalizeEmail } from "@/lib/email-otp";
 import { getOtpProvider } from "@/lib/otp-provider";
@@ -80,7 +80,11 @@ export async function POST(request: NextRequest) {
       if (normalizedPurpose === "operator_login") {
         if (platformEmail(normalizedEmail)) {
           await platformFactor(normalizedEmail, String((body as Record<string, unknown>).totpCode || ""));
-          await createSessionCookie({ operatorId: `platform-${hash(normalizedEmail).slice(-4)}`, venueId: "platform", role: "admin", name: "Platform administrator", phone: "", email: normalizedEmail, platformAdmin: true });
+          const adminSession = { operatorId: `platform-${hash(normalizedEmail).slice(-4)}`, venueId: "platform", role: "admin", name: "Platform administrator", phone: "", email: normalizedEmail, platformAdmin: true } as const;
+          // "Remember this device" is an explicit admin choice at login; the
+          // first login still requires the full email OTP + TOTP.
+          if ((body as Record<string, unknown>).rememberMe === true) await createSessionCookie(adminSession, REMEMBER_ME_MAX_AGE);
+          else await createSessionCookie(adminSession);
           return NextResponse.json({ success: true, redirectTo: "/pilot/platform" });
         }
         const invite = (body as Record<string, unknown>).inviteToken;
@@ -99,10 +103,15 @@ export async function POST(request: NextRequest) {
           name: operator.name
         });
 
+        // Tell the login screen whether this operator's venue is approved,
+        // so a pending-approval venue shows a plain explanation instead of
+        // a confusing banner after a "successful" login.
+        const venue = await getVenueById(operator.venueId).catch(() => null);
         return NextResponse.json({
           success: true,
           redirectTo: "/pilot",
-          operator
+          operator,
+          venue: venue ? { name: venue.name, isApproved: venue.isApproved } : null
         });
       }
 
@@ -130,7 +139,9 @@ export async function POST(request: NextRequest) {
     if (normalizedPurpose === "operator_login") {
       if (platformPhone(normalizedPhone)) {
         await platformFactor(normalizedPhone, String((body as Record<string, unknown>).totpCode || ""));
-        await createSessionCookie({ operatorId: `platform-${normalizedPhone.slice(-4)}`, venueId: "platform", role: "admin", name: "Platform administrator", phone: normalizedPhone, platformAdmin: true });
+        const adminSession = { operatorId: `platform-${normalizedPhone.slice(-4)}`, venueId: "platform", role: "admin", name: "Platform administrator", phone: normalizedPhone, platformAdmin: true } as const;
+        if ((body as Record<string, unknown>).rememberMe === true) await createSessionCookie(adminSession, REMEMBER_ME_MAX_AGE);
+        else await createSessionCookie(adminSession);
         return NextResponse.json({ success: true, redirectTo: "/pilot/platform" });
       }
       const invite = (body as Record<string, unknown>).inviteToken;
@@ -148,10 +159,12 @@ export async function POST(request: NextRequest) {
         name: operator.name
       });
 
+      const venue = await getVenueById(operator.venueId).catch(() => null);
       return NextResponse.json({
         success: true,
         redirectTo: "/pilot",
-        operator
+        operator,
+        venue: venue ? { name: venue.name, isApproved: venue.isApproved } : null
       });
     }
 
