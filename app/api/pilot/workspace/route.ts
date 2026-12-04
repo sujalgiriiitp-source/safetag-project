@@ -20,7 +20,7 @@ export async function GET(request: Request) {
       actor.role === "admin" ? OperatorModel.find({ venueId: actor.venueId }).select("name phone role isActive").lean() : [],
       CustodyModel.aggregate([{ $match: { venueId: actor.venueId } }, { $group: { _id: "$state", count: { $sum: 1 }, collectedPaise: { $sum: { $cond: [{ $eq: ["$paymentState", "paid"] }, "$amountPaise", 0] } } } }])
     ]);
-    return Response.json({ actor: { name: actor.name, role: actor.role, operatorId: actor.operatorId, actingAsVenue: Boolean(actor.actingAsVenue) }, venue: { name: venue.name, city: venue.city },
+    return Response.json({ actor: { name: actor.name, role: actor.role, operatorId: actor.operatorId, actingAsVenue: Boolean(actor.actingAsVenue) }, venue: { name: venue.name, city: venue.city, type: venue.type },
       operations, occupied, staff, records: records.map(custodyView), page, total, stats: grouped,
       integrations: { database: "connected", storage: process.env.STORAGE_DRIVER || "mongo", ai: Boolean(process.env.GOOGLE_APPLICATION_CREDENTIALS_JSON),
         notifications: process.env.NOTIFICATIONS_ENABLED === "true" ? "enabled: verify provider setup" : "not configured / disabled", offline: "online required" } });
