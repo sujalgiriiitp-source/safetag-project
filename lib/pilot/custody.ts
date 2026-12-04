@@ -39,23 +39,34 @@ export function requireManager(actor: AuthSession) {
 /** Checks current staff and venue status for every operation, including revoked sessions. */
 export async function authorize(actor: AuthSession | null, venueId?: string, accepting = false) {
   if (!actor) throw new PilotError(401, "AUTH", "Please sign in / Login karein");
-  if (actor.platformAdmin) throw new PilotError(403, "ROLE", "Platform admin cannot act as venue staff");
+  // A platform admin may act at ONE approved venue only after explicitly
+  // choosing "Open as operator" on the admin page (actingAsVenue). Without
+  // that explicit choice the admin still cannot act as venue staff.
+  const actingAsVenue = Boolean(actor.platformAdmin && actor.actingAsVenue);
+  if (actor.platformAdmin && !actingAsVenue) throw new PilotError(403, "ROLE", "Platform admin cannot act as venue staff directly. On the admin page, choose “Open as operator” on an approved venue to work there.");
   if (isDemoMode()) throw new PilotError(409, "DEMO", "Pilot records are unavailable in demo mode");
   if (venueId && actor.venueId !== venueId) throw new PilotError(404, "NOT_FOUND", "Record not found");
   await connectToDatabase();
-  const staff = await OperatorModel.findOne({ _id: actor.operatorId, venueId: actor.venueId, isActive: true });
-  if (!staff) throw new PilotError(401, "REVOKED", "Staff access revoked");
+  // The platform identity has no Operator record, so an acting admin skips
+  // the staff lookup; the venue-approval checks below still apply in full.
+  const staff = actingAsVenue ? null : await OperatorModel.findOne({ _id: actor.operatorId, venueId: actor.venueId, isActive: true });
+  if (!actingAsVenue && !staff) throw new PilotError(401, "REVOKED", "Staff access for this login was revoked. Ask your venue manager to re-invite you, or contact the SafeTag team at teamsafetag@gmail.com.");
   const venue = await VenueModel.findById(actor.venueId);
   const operations = await OperationsModel.findOne({ venueId: actor.venueId }).lean();
-  if (!venue || !venue.isApproved || (operations && operations.review !== "approved")) {
-    throw new PilotError(403, "VENUE", "Venue is not approved or is suspended");
+  if (!venue) throw new PilotError(403, "VENUE", "This venue record no longer exists. Contact the SafeTag team at teamsafetag@gmail.com.");
+  if (!venue.isApproved || (operations && operations.review !== "approved")) {
+    const review = operations?.review;
+    if (review === "suspended" || review === "rejected") {
+      throw new PilotError(403, "VENUE", `Your venue “${venue.name}” was ${review} by the SafeTag admin, so staff sign-in is paused. Contact the SafeTag team at teamsafetag@gmail.com.`);
+    }
+    throw new PilotError(403, "VENUE", `Your venue “${venue.name}” is not approved yet. The SafeTag admin must approve it before staff can sign in. Contact the SafeTag team at teamsafetag@gmail.com.`);
   }
   if (accepting && (!operations || !operations.locations.length)) throw new PilotError(409, "CAPACITY", "Manager must configure storage locations first");
   if (accepting) {
     const indexes = await CustodyModel.collection.indexes().catch(() => []);
     if (!indexes.some((index) => index.unique && index.key.venueId === 1 && index.key.location === 1 && index.partialFilterExpression?.state === "STORED")) throw new PilotError(503, "INDEXES", "Pilot allocation index is missing. Run the reviewed index setup before accepting deposits");
   }
-  return { actor: { ...actor, role: staff.role } as AuthSession, venue, operations };
+  return { actor: { ...actor, role: actingAsVenue ? "admin" : (staff?.role ?? "operator") } as AuthSession, venue, operations };
 }
 
 export function receiptCredentials(record: Custody) {
