@@ -190,8 +190,8 @@ export async function returnCustody(actor: AuthSession, id: string, input: unkno
   // The payment, incident and physical-handover gates are unchanged.
   const body = z.object({
     requestKey: keySchema,
-    collectionCode: z.string().min(1).max(100).default(""),
-    idVerifyToken: z.string().min(1).max(100).default(""),
+    collectionCode: z.union([z.literal(""), z.string().min(1).max(100)]).default(""),
+    idVerifyToken: z.union([z.literal(""), z.string().min(1).max(100)]).default(""),
     physicalHandover: z.literal(true), itemsVerified: z.literal(true)
   }).strict().parse(input);
   const record = await findCustody(actor, id);
