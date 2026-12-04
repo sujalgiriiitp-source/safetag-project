@@ -45,7 +45,9 @@ export const operationsSchema = z.object({
   acceptedItems: z.array(z.string().trim().min(1).max(80)).min(1).max(80),
   prohibitedItems: z.array(z.string().trim().min(1).max(80)).max(80),
   feePaise: z.number().int().min(0).max(100_000), pricingTerms: z.string().trim().min(1).max(500),
-  retentionDays: z.number().int().min(1).max(90)
+  retentionDays: z.number().int().min(1).max(90),
+  nearbyCentres: z.array(z.string().trim().min(1).max(120)).max(50).default([]),
+  travelNote: z.string().trim().max(300).default("")
 }).strict().refine((value) => new Set(value.locations).size === value.locations.length, "Locations must be unique");
 
 export function requireManager(actor: AuthSession) {
