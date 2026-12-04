@@ -13,7 +13,7 @@ type PlatformData = {
 };
 export function PilotPlatform() {
   const router = useRouter();
-  const [data, setData] = useState<PlatformData | null>(null), [reason, setReason] = useState("");
+  const [data, setData] = useState<PlatformData | null>(null), [reason, setReason] = useState("Checked storage room, owner identity, hours and pilot agreement — verified as an approved partner venue for the pilot.");
   const [error, setError] = useState(""), [busy, setBusy] = useState(false);
   async function load() { setData(await readApiJson<PlatformData>(await fetch("/api/pilot/platform"), "Platform workspace unavailable")); }
   useEffect(() => {
