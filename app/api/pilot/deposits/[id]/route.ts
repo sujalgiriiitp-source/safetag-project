@@ -1,5 +1,5 @@
 import { getCurrentSession } from "@/lib/session";
-import { authorize, controlCustody, currentCollectionCode, custodyView, findCustody, managerAction, receiptCredentials, returnCustody, storeCustody } from "@/lib/pilot/custody";
+import { authorize, controlCustody, currentCollectionCode, custodyView, findCustody, managerAction, receiptCredentials, returnCustody, storeCustody, verifyIdForReturn } from "@/lib/pilot/custody";
 import { assertOrigin, failure, jsonBody, limit, PilotError } from "@/lib/pilot/security";
 type Context = { params: Promise<{ id: string }> };
 export async function GET(_request: Request, { params }: Context) {
@@ -18,9 +18,10 @@ export async function POST(request: Request, { params }: Context) {
     assertOrigin(request);
     const { actor } = await authorize(await getCurrentSession());
     await limit("custody-action", actor.operatorId, 30);
-    const id = (await params).id, { action, ...body } = await jsonBody(request);
+    const id = (await params).id, { action, ...body } = await jsonBody(request, 7_100_000);
     if (action === "store") return Response.json({ record: await storeCustody(actor, id, body) });
     if (action === "return") return Response.json(await returnCustody(actor, id, body));
+    if (action === "verify-id") return Response.json(await verifyIdForReturn(actor, id, body));
     if (["replace", "payment", "resolve"].includes(action)) return Response.json(await managerAction(actor, id, { action, ...body }));
     if (["cancel", "incident"].includes(action)) return Response.json({ record: await controlCustody(actor, id, { action, ...body }) });
     throw new PilotError(400, "ACTION", "Unknown custody action");
