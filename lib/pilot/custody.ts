@@ -184,15 +184,16 @@ export async function storeCustody(actor: AuthSession, id: string, input: unknow
 }
 
 export async function returnCustody(actor: AuthSession, id: string, input: unknown) {
-  // Either the collection coupon OR a fresh ID-verification token (issued by
-  // verify-id, single-use, 10 minutes) authorises the return. The payment,
-  // incident and physical-handover gates are identical on both paths.
+  // Return is authorised ONLY by a fresh ID-verification token (issued by
+  // verify-id, single-use, 10 minutes). The collection coupon only
+  // identifies/selects the record — it never releases the item on its own.
+  // The payment, incident and physical-handover gates are unchanged.
   const body = z.object({
     requestKey: keySchema,
     collectionCode: z.string().min(1).max(100).default(""),
     idVerifyToken: z.string().min(1).max(100).default(""),
     physicalHandover: z.literal(true), itemsVerified: z.literal(true)
-  }).strict().refine((value) => Boolean(value.collectionCode || value.idVerifyToken), "Coupon ya ID verification chahiye").parse(input);
+  }).strict().parse(input);
   const record = await findCustody(actor, id);
   // A lost-response retry is a replay, not another successful handover.
   // No email resend on replay.
@@ -200,23 +201,20 @@ export async function returnCustody(actor: AuthSession, id: string, input: unkno
   if (record.state !== "STORED") throw new PilotError(409, "ALREADY_RETURNED_OR_NOT_STORED", "Already returned or not stored / Dobara return nahi ho sakta");
   if (record.incident) throw new PilotError(409, "INCIDENT", "Manager must resolve the open incident first");
   if (record.paymentState === "pending") throw new PilotError(409, "PAYMENT_PENDING", "Record payment or manager waiver before return");
-  const viaId = Boolean(body.idVerifyToken);
-  if (viaId) {
-    if (!record.idVerifyHash || !record.idVerifyExpiresAt || record.idVerifyExpiresAt.getTime() < Date.now() || !safeEqual(hash(body.idVerifyToken), record.idVerifyHash)) {
-      throw new PilotError(409, "ID_VERIFY", "ID verification expire ho gaya — dobara scan karein");
-    }
+  if (!body.idVerifyToken) throw new PilotError(409, "ID_REQUIRED", "Return ke liye ID verify karna zaroori hai — ID card scan karein");
+  if (!record.idVerifyHash || !record.idVerifyExpiresAt || record.idVerifyExpiresAt.getTime() < Date.now() || !safeEqual(hash(body.idVerifyToken), record.idVerifyHash)) {
+    throw new PilotError(409, "ID_VERIFY", "ID verification expire ho gaya — dobara scan karein");
   }
   const updated = await CustodyModel.findOneAndUpdate({
     _id: record._id, venueId: actor.venueId, state: "STORED",
-    ...(viaId ? {} : { collectionHash: hash(body.collectionCode) }),
     incident: "",
     paymentState: { $in: ["paid", "waived", "refunded"] }
   }, {
     $set: { state: "RETURNED", collectionHash: "", returnedBy: actor.operatorId, returnedAt: new Date(), returnRequestKey: body.requestKey },
     $unset: { idVerifyHash: "", idVerifyExpiresAt: "" },
-    $push: { events: { action: "RETURNED", actor: actor.operatorId, at: new Date(), reason: viaId ? "ID card verified (name/number match); physical handover confirmed" : "Collection coupon and item/photo/condition comparison verified; physical handover confirmed" }, outbox: { $each: jobs(record, "returned") } }
+    $push: { events: { action: "RETURNED", actor: actor.operatorId, at: new Date(), reason: "ID card verified (name/number match); physical handover confirmed" }, outbox: { $each: jobs(record, "returned") } }
   }, { new: true }).lean();
-  if (!updated) throw new PilotError(409, "COLLECTION", viaId ? "ID verification expire ho gaya — dobara scan karein" : "Invalid, replaced or already-used collection code");
+  if (!updated) throw new PilotError(409, "COLLECTION", "ID verification expire ho gaya — dobara scan karein");
   // Best-effort return email to the visitor and/or guardian addresses stored
   // on the record. A failed send never blocks or fails the return; the result
   // is returned so the counter can show honestly whether the email went out.
@@ -231,14 +229,17 @@ function normalizeName(value: string): string {
 }
 
 /**
- * Verifies a return by ID card instead of the paper coupon. The operator
- * scans the visitor's card ON THE DEVICE (Tesseract.js in the browser) and
- * sends only the SHA-256 hash of the number + the OCR name — no card photo
- * ever reaches the server. Match rule: the number hash is equal, OR the
- * normalised holder name is equal. On a match this issues a single-use,
- * 10-minute verification token (hash stored on the record) that Mark
- * Returned accepts in place of the collection code. No raw numbers are
- * ever returned.
+ * Verifies a return by ID card — ANY identity ID (Aadhaar, PAN, admit card,
+ * I-card, any). The operator scans the visitor's card ON THE DEVICE
+ * (Tesseract.js in the browser) and sends only the SHA-256 hash of the
+ * number + the OCR name + the masked last-4 — no card photo ever reaches
+ * the server. Match rule: the number hash is equal, OR the normalised
+ * name matches (visitor name or stored holder name) AND the masked last-4
+ * matches — or, for records checked in without an ID scan, the name alone
+ * (the operator still physically sees the ID). On a match this issues a
+ * single-use, 10-minute verification token (hash stored on the record)
+ * that Mark Returned requires — the coupon alone never releases an item.
+ * No raw numbers are ever returned.
  */
 export async function verifyIdForReturn(actor: AuthSession, id: string, input: unknown) {
   const body = z.object({
@@ -248,19 +249,20 @@ export async function verifyIdForReturn(actor: AuthSession, id: string, input: u
   }).strict().parse(input);
   const record = await findCustody(actor, id);
   if (record.state !== "STORED") throw new PilotError(409, "STATE", "ID verification is available only while stored");
-  if (!record.idHash && !record.idHolderName) throw new PilotError(409, "NO_ID", "Is record par ID save nahi hai — coupon se return karein");
   const scannedName = normalizeName(body.name || "");
-  const storedName = normalizeName(record.idHolderName || "");
+  const storedHolderName = normalizeName(record.idHolderName || "");
+  const storedVisitorName = normalizeName(record.visitorName || "");
+  const nameMatch = Boolean(scannedName && (storedHolderName || storedVisitorName) && (scannedName === storedHolderName || scannedName === storedVisitorName));
   const hashMatch = Boolean(body.idHash && record.idHash && body.idHash === record.idHash);
-  const nameMatch = Boolean(scannedName && storedName && scannedName === storedName);
   const maskedMatch = Boolean(body.masked && record.idMasked && body.masked === record.idMasked);
+  const noStoredIdentity = !record.idHash && !record.idMasked;
   if (!body.idHash && !scannedName && !body.masked) {
     return { matched: false, reason: "unreadable", matchedName: "", masked: record.idMasked ?? "" };
   }
-  if (!hashMatch && !(nameMatch && maskedMatch)) {
+  if (!hashMatch && !(nameMatch && (maskedMatch || noStoredIdentity))) {
     return { matched: false, reason: "nomatch", matchedName: body.name || "", masked: record.idMasked ?? "" };
   }
-  const reason = hashMatch ? "hash" : "name-masked";
+  const reason = hashMatch ? "hash" : maskedMatch ? "name-masked" : "name";
   const idVerifyToken = randomBytes(32).toString("base64url");
   await CustodyModel.updateOne({ _id: record._id, venueId: actor.venueId }, {
     $set: { idVerifyHash: hash(idVerifyToken), idVerifyExpiresAt: new Date(Date.now() + 10 * 60 * 1000) }
