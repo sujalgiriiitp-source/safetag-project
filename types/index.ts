@@ -118,6 +118,8 @@ export interface AuthSession {
   email?: string;
   name: string;
   platformAdmin?: boolean;
+  /** Platform admin explicitly acting as the operator of one approved venue. */
+  actingAsVenue?: boolean;
 }
 
 export interface VenueTypeMeta {
