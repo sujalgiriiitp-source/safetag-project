@@ -30,7 +30,7 @@ const operationsSchema = new Schema<VenueOperations>({
 });
 const sessionSchema = new Schema({
   _id: String, operatorId: String, venueId: String, role: String, phone: String, email: String, name: String,
-  platformAdmin: Boolean, createdAt: Date, expiresAt: { type: Date, expires: 0 }
+  platformAdmin: Boolean, actingAsVenue: Boolean, createdAt: Date, expiresAt: { type: Date, expires: 0 }
 });
 const rateSchema = new Schema({ _id: String, count: Number, expiresAt: { type: Date, expires: 0 } });
 const grantSchema = new Schema({ _id: String, phone: String, email: String, purpose: String, expiresAt: { type: Date, expires: 0 } });
