@@ -12,12 +12,13 @@ import { Navbar } from "@/components/shared/navbar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { CustodyItem, VenueOperations } from "@/types/pilot";
+import type { VenueType } from "@/types";
 import type { custodyView } from "@/lib/pilot/custody";
 
 const Scanner = dynamic(() => import("@yudiel/react-qr-scanner").then((mod) => mod.Scanner), { ssr: false });
 type RecordView = ReturnType<typeof custodyView>;
 type Workspace = {
-  actor: { name: string; role: string; operatorId: string; actingAsVenue?: boolean }; venue: { name: string; city: string };
+  actor: { name: string; role: string; operatorId: string; actingAsVenue?: boolean }; venue: { name: string; city: string; type: VenueType };
   operations: VenueOperations | null; occupied: string[]; records: RecordView[]; page: number; total: number;
   staff: { _id: string; name: string; phone: string; email?: string; role: string; isActive: boolean }[];
   stats: { _id: string; count: number; collectedPaise: number }[]; integrations: Record<string, string | boolean>;
@@ -43,9 +44,13 @@ export function PilotWorkspace() {
   const [selected, setSelected] = useState<RecordView | null>(null);
   const [receipt, setReceipt] = useState<{ receiptPath: string; collectionCode: string } | null>(null);
   const [requestKey, setRequestKey] = useState(() => crypto.randomUUID()); const [returnKey, setReturnKey] = useState(() => crypto.randomUUID());
-  const [form, setForm] = useState({ visitorName: "", visitorPhone: "", guardianPhone: "", visitorConsent: false, guardianConsent: false });
+  const [form, setForm] = useState({ visitorName: "", visitorPhone: "", guardianPhone: "", guardianEmail: "", visitorConsent: false, guardianConsent: false });
   const [items, setItems] = useState<CustodyItem[]>([newItem()]);
   const [photoAsset, setPhotoAsset] = useState(""); const [location, setLocation] = useState("");
+  const [step, setStep] = useState(1);
+  const [stepPhoto, setStepPhoto] = useState(""); const [stepPhotoPreview, setStepPhotoPreview] = useState("");
+  const [aiSuggestions, setAiSuggestions] = useState<string[]>([]);
+  const [aiState, setAiState] = useState<"idle" | "checking" | "done" | "unavailable">("idle");
   const [collectionCode, setCollectionCode] = useState(""); const [verified, setVerified] = useState(false);
   const [scanning, setScanning] = useState(false); const [reason, setReason] = useState(""); const [verification, setVerification] = useState("");
   const [printer, setPrinter] = useState<"58mm" | "80mm">("80mm");
@@ -87,10 +92,18 @@ export function PilotWorkspace() {
   }
   async function checkin(event: FormEvent) {
     event.preventDefault();
+    // Enter key on an early step moves forward instead of registering.
+    if (step !== 5) { setStep((s) => Math.min(5, s + 1)); return; }
     await run(async () => {
-      const result = await send<{ record: RecordView; receiptPath: string; collectionCode: string }>("/api/pilot/deposits", { ...form, items, requestKey });
+      const result = await send<{ record: RecordView; receiptPath: string; collectionCode: string; replayed?: boolean }>("/api/pilot/deposits", { ...form, items, requestKey });
       setSelected(result.record); setReceipt(result); setPhotoAsset(""); setLocation(""); setVerified(false);
-      setNotice("REGISTERED only. Take photo, inspect items and confirm physical storage before issuing the custody slip.");
+      if (!result.replayed && stepPhoto) {
+        try {
+          const saved = await send<{ assetId: string }>("/api/pilot/assets", { custodyId: result.record.id, imageBase64: stepPhoto });
+          setPhotoAsset(saved.assetId);
+          setNotice("REGISTERED only. Photo saved. Pick a location and tap Approve & store after physically placing the items.");
+        } catch { setNotice("REGISTERED only. Photo upload nahi hua — store karte time dobara photo lein, phir Approve & store dabayein."); }
+      } else setNotice("REGISTERED only. Take photo, inspect items and confirm physical storage before issuing the custody slip.");
     });
   }
   async function upload(file?: File) {
@@ -101,6 +114,17 @@ export function PilotWorkspace() {
       const result = await send<{ assetId: string }>("/api/pilot/assets", { custodyId: selected.id, imageBase64 });
       setPhotoAsset(result.assetId); setNotice("Private photo saved. Inspect actual items before acceptance.");
     });
+  }
+  /** Step 4 photo: keep the image locally, then ask the existing AI detector for category suggestions. Suggestions only — never approval. */
+  async function detectPhoto(file: File) {
+    if (file.size > 5 * 1024 * 1024) { setError("Photo must be under 5 MB"); return; }
+    const imageBase64 = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = reject; reader.readAsDataURL(file); });
+    setStepPhoto(imageBase64); setStepPhotoPreview(URL.createObjectURL(file)); setAiState("checking"); setAiSuggestions([]); setError("");
+    try {
+      const detected = await readApiJson<{ detectedItems?: string[]; source?: string; warning?: string }>(await fetch("/api/ai/detect-items", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ imageBase64, fileName: file.name, venueType: data?.venue.type || "exam" }) }), "Could not detect items");
+      setAiSuggestions(detected.detectedItems ?? []);
+      setAiState(detected.source === "google-vision" || detected.source === "demo-filename" ? "done" : "unavailable");
+    } catch { setAiState("unavailable"); setAiSuggestions([]); }
   }
   async function selectRecord(record: RecordView) {
     setSelected(record); setReceipt(null); setPhotoAsset(record.photoPath?.split("/").pop() || "");
@@ -120,6 +144,13 @@ export function PilotWorkspace() {
   const label = "grid gap-1.5 text-sm font-semibold text-slate-700";
   const card = "rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6";
   const manager = data?.actor.role === "admin";
+  const step1Ok = form.visitorName.trim().length >= 2 && form.visitorPhone.trim().length >= 10;
+  const emailOk = !form.guardianEmail || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.guardianEmail);
+  const step3Ok = items.length >= 1 && items.every((i) => i.name.trim() && i.condition.trim());
+  const locationsReady = Boolean(data?.operations?.locations.length);
+  const acceptedItems = data?.operations?.acceptedItems || [];
+  const itemOptions = (current: string) => acceptedItems.includes(current) ? acceptedItems : [current, ...acceptedItems];
+  const aiMatched = aiSuggestions.filter((s) => items.some((i) => i.name.toLowerCase() === s.toLowerCase()));
 
   return <div className="min-h-screen bg-slate-50 text-slate-900">
     <div className="pilot-no-print"><Navbar /></div>
@@ -139,22 +170,54 @@ export function PilotWorkspace() {
         <div className="grid items-start gap-6 lg:grid-cols-2">
           <form onSubmit={checkin} className={`${card} space-y-4`}><div className="flex items-center gap-3"><Package className="text-cyan-600" /><h2 className="text-xl font-bold">New check-in / Naya deposit</h2></div>
             <p className="text-sm text-slate-500">Registration does not confirm physical custody. Fee: {money(data?.operations?.feePaise || 0)}. {data?.operations?.pricingTerms}</p>
-            <label className={label}>Visitor name / Naam<Input required value={form.visitorName} onChange={(e) => setForm({ ...form, visitorName: e.target.value })} /></label>
-            <label className={label}>Visitor phone / Mobile<Input required type="tel" autoComplete="tel" value={form.visitorPhone} onChange={(e) => setForm({ ...form, visitorPhone: e.target.value })} /></label>
-            <label className={label}>Guardian phone (optional)<Input type="tel" value={form.guardianPhone} onChange={(e) => setForm({ ...form, guardianPhone: e.target.value })} /></label>
-            <div className="rounded-2xl bg-[#075E54] p-4 text-sm text-white"><p className="font-bold">Parents ko yeh message jaayega:</p><p className="mt-3">Namaste! Aapke ward {form.visitorName || "[NAME]"} ka saman physical acceptance ke baad {data?.venue.name || "[VENUE]"} par jama hoga.</p><p className="mt-2">Items: {items.map((i) => `${i.quantity} × ${i.name}`).join(", ")}<br />Token: Will be generated</p><p className="mt-2 text-right">✓✓ Preview only</p></div>
-            <label className="flex gap-2 text-sm"><input type="checkbox" checked={form.visitorConsent} onChange={(e) => setForm({ ...form, visitorConsent: e.target.checked })} />Visitor opted in to transactional WhatsApp updates; STOP opts out.</label>
-            <label className="flex gap-2 text-sm"><input type="checkbox" checked={form.guardianConsent} onChange={(e) => setForm({ ...form, guardianConsent: e.target.checked })} />Guardian has explicitly opted in. Contact is optional.</label>
-            <fieldset className="space-y-3"><legend className="mb-2 font-bold">Inspect items and visible condition</legend>{items.map((item, index) => <div key={index} className="grid gap-2 rounded-xl border border-slate-200 p-3 sm:grid-cols-[1fr_5rem]">
-              <label className={label}>Item {index + 1}<Input required value={item.name} onChange={(e) => setItems(items.map((v, i) => i === index ? { ...v, name: e.target.value } : v))} /></label>
-              <label className={label}>Quantity<Input type="number" min={1} max={20} value={item.quantity} onChange={(e) => setItems(items.map((v, i) => i === index ? { ...v, quantity: Number(e.target.value) } : v))} /></label>
-              <label className={`${label} sm:col-span-2`}>Visible condition / Damage<Input required value={item.condition} onChange={(e) => setItems(items.map((v, i) => i === index ? { ...v, condition: e.target.value } : v))} /></label>
-              <label className={`${label} sm:col-span-2`}>Notes<Input value={item.notes} onChange={(e) => setItems(items.map((v, i) => i === index ? { ...v, notes: e.target.value } : v))} /></label>
-              {items.length > 1 && <button type="button" className="text-left text-sm text-red-700" onClick={() => setItems(items.filter((_, i) => i !== index))}>Remove item</button>}
-            </div>)}</fieldset>
-            <Button type="button" variant="outline" onClick={() => setItems([...items, newItem()])}>Add item</Button>
-            <Button type="submit" className="w-full" disabled={busy || !online || !requestKey || !data?.operations?.locations.length}>{busy ? "Saving..." : "Register / Details save karein"}</Button>
-            {selected && <button type="button" className="text-sm text-blue-800 underline" onClick={() => { if (!window.confirm("Start a different visitor? Retry the same request after a network error instead.")) return; setRequestKey(crypto.randomUUID()); setForm({ visitorName: "", visitorPhone: "", guardianPhone: "", visitorConsent: false, guardianConsent: false }); setItems([newItem()]); setSelected(null); setReceipt(null); }}>Start another visitor</button>}
+            <div className="flex flex-wrap items-center gap-2 text-xs font-bold">{["Visitor", "Guardian", "Items", "Photo", "Message"].map((name, i) => <span key={name} className={`rounded-full px-2.5 py-1 ${step === i + 1 ? "bg-cyan-700 text-white" : step > i + 1 ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-500"}`}>{i + 1}. {name}</span>)}</div>
+            {step === 1 && <>
+              <label className={label}>Visitor name / Naam<Input required value={form.visitorName} onChange={(e) => setForm({ ...form, visitorName: e.target.value })} /></label>
+              <label className={label}>Visitor phone / Mobile<Input required type="tel" autoComplete="tel" value={form.visitorPhone} onChange={(e) => setForm({ ...form, visitorPhone: e.target.value })} /></label>
+              <label className="flex gap-2 text-sm"><input type="checkbox" checked={form.visitorConsent} onChange={(e) => setForm({ ...form, visitorConsent: e.target.checked })} />Visitor opted in to transactional WhatsApp updates; STOP opts out.</label>
+            </>}
+            {step === 2 && <>
+              <label className={label}>Guardian email (optional)<Input type="email" autoComplete="email" placeholder="parents@example.com" value={form.guardianEmail} onChange={(e) => setForm({ ...form, guardianEmail: e.target.value })} /></label>
+              {!emailOk && <p className="text-sm text-red-700">Sahi email likhein, jaise parents@example.com</p>}
+              <label className={label}>Guardian phone (optional)<Input type="tel" value={form.guardianPhone} onChange={(e) => setForm({ ...form, guardianPhone: e.target.value })} /></label>
+              <label className="flex gap-2 text-sm"><input type="checkbox" checked={form.guardianConsent} onChange={(e) => setForm({ ...form, guardianConsent: e.target.checked })} />Guardian has explicitly opted in. Contact is optional.</label>
+              <p className="text-sm text-slate-500">Guardian email record mein save hoga; message abhi WhatsApp par jaata hai.</p>
+            </>}
+            {step === 3 && <>
+              <fieldset className="space-y-3"><legend className="mb-2 font-bold">Kya saman jama karna hai? / Select items</legend>{items.map((item, index) => <div key={index} className="grid gap-2 rounded-xl border border-slate-200 p-3 sm:grid-cols-[1fr_5rem]">
+                <label className={label}>Item {index + 1}{acceptedItems.length ? <select value={item.name} onChange={(e) => setItems(items.map((v, i) => i === index ? { ...v, name: e.target.value } : v))} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-base">{itemOptions(item.name).map((v) => <option key={v}>{v}</option>)}</select> : <Input required value={item.name} onChange={(e) => setItems(items.map((v, i) => i === index ? { ...v, name: e.target.value } : v))} />}</label>
+                <label className={label}>Quantity<Input type="number" min={1} max={20} value={item.quantity} onChange={(e) => setItems(items.map((v, i) => i === index ? { ...v, quantity: Number(e.target.value) } : v))} /></label>
+                <label className={`${label} sm:col-span-2`}>Visible condition / Damage<Input required value={item.condition} onChange={(e) => setItems(items.map((v, i) => i === index ? { ...v, condition: e.target.value } : v))} /></label>
+                <label className={`${label} sm:col-span-2`}>Notes<Input value={item.notes} onChange={(e) => setItems(items.map((v, i) => i === index ? { ...v, notes: e.target.value } : v))} /></label>
+                {items.length > 1 && <button type="button" className="text-left text-sm text-red-700" onClick={() => setItems(items.filter((_, i) => i !== index))}>Remove item</button>}
+              </div>)}</fieldset>
+              <Button type="button" variant="outline" onClick={() => setItems([...items, newItem()])}>Add item</Button>
+            </>}
+            {step === 4 && <>
+              <label className={label}><span className="flex items-center gap-2"><Camera className="size-4" />Item photo / Saman ki photo</span><input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={(e) => { const f = e.target.files?.[0]; if (f) void detectPhoto(f); }} /></label>
+              {stepPhotoPreview && <img src={stepPhotoPreview} alt="Item photo preview" className="max-h-64 w-full rounded-xl object-contain" />}
+              {stepPhoto && <button type="button" className="text-sm text-red-700" onClick={() => { setStepPhoto(""); setStepPhotoPreview(""); setAiSuggestions([]); setAiState("idle"); }}>Remove photo</button>}
+              {aiState === "checking" && <p className="text-sm text-slate-500">AI photo check kar raha hai...</p>}
+              {aiState === "done" && aiSuggestions.length > 0 && <>
+                <div className="flex flex-wrap gap-2">{aiSuggestions.map((s) => <span key={s} className="rounded-full border border-emerald-300 bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-700">AI: {s}</span>)}</div>
+                {aiMatched.length > 0 ? <p className="rounded-xl bg-emerald-50 p-3 text-sm font-bold text-emerald-900">✓ AI matched: {aiMatched.join(", ")} — selected item se mil gaya.</p> : <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">AI ne {aiSuggestions.join(", ")} suggest kiya — selected item se match nahi hua. Saman khud check karein.</p>}
+              </>}
+              {aiState === "done" && aiSuggestions.length === 0 && <p className="text-sm text-slate-500">AI ko photo mein koi item nahi mila. Items khud check karein.</p>}
+              {aiState === "unavailable" && <p className="text-sm text-slate-500">AI unavailable. Select items manually / Items manually chunein.</p>}
+              <p className="text-sm text-slate-500">Suggestions only. Operator must inspect and confirm actual items.</p>
+              {!stepPhoto && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Photo abhi nahi liya — aage badh sakte hain, lekin store karte time photo chahiye hoga.</p>}
+            </>}
+            {step === 5 && <>
+              <div className="rounded-2xl bg-[#075E54] p-4 text-sm text-white"><p className="font-bold">Parents ko yeh message jaayega:</p><p className="mt-3">Namaste! Aapke ward {form.visitorName || "[NAME]"} ka saman physical acceptance ke baad {data?.venue.name || "[VENUE]"} par jama hoga.</p><p className="mt-2">Items: {items.map((i) => `${i.quantity} × ${i.name}`).join(", ")}<br />Token: Will be generated</p>{form.guardianEmail && <p className="mt-2">Guardian email: {form.guardianEmail}</p>}<p className="mt-2 text-right">✓✓ Preview only</p></div>
+              {form.guardianEmail && <p className="text-sm text-slate-500">Guardian email record mein save hoga; message abhi WhatsApp par jaata hai.</p>}
+              {!locationsReady && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Locations set nahi hain. Manager Venue settings mein jaakar racks add karein — tabhi Register chalega.</p>}
+              <Button type="submit" className="w-full" disabled={busy || !online || !requestKey || !locationsReady}>{busy ? "Saving..." : "Register / Details save karein"}</Button>
+            </>}
+            <div className="flex gap-2">
+              {step > 1 && <Button type="button" variant="outline" onClick={() => setStep(step - 1)}>Back</Button>}
+              {step < 5 && <Button type="button" className="flex-1" disabled={step === 1 ? !step1Ok : step === 2 ? !emailOk : step === 3 ? !step3Ok : false} onClick={() => setStep(step + 1)}>Next</Button>}
+            </div>
+            {selected && <button type="button" className="text-sm text-blue-800 underline" onClick={() => { if (!window.confirm("Start a different visitor? Retry the same request after a network error instead.")) return; setRequestKey(crypto.randomUUID()); setForm({ visitorName: "", visitorPhone: "", guardianPhone: "", guardianEmail: "", visitorConsent: false, guardianConsent: false }); setItems([newItem()]); setSelected(null); setReceipt(null); setStep(1); setStepPhoto(""); setStepPhotoPreview(""); setAiSuggestions([]); setAiState("idle"); setPhotoAsset(""); setLocation(""); }}>Start another visitor</button>}
           </form>
 
           <section className={`${card} space-y-4`}><h2 className="text-xl font-bold">Storage and verified return</h2>
@@ -165,11 +228,12 @@ export function PilotWorkspace() {
               <ul className="space-y-2 text-sm">{selected.items.map((item, index) => <li key={index}>{item.quantity} × {item.name} · {item.condition}{item.notes && ` · ${item.notes}`}</li>)}</ul>
               {selected.photoPath && <Image unoptimized width={640} height={480} src={selected.photoPath} alt="Private operator photo of deposited items" className="max-h-64 w-full rounded-xl object-contain" />}
               {selected.state === "REGISTERED" && <>
-                <label className={label}><span className="flex items-center gap-2"><Camera className="size-4" />Capture item photo (required)</span><input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={(e) => upload(e.target.files?.[0])} /></label>
+                {!photoAsset && <label className={label}><span className="flex items-center gap-2"><Camera className="size-4" />Capture item photo (required)</span><input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={(e) => upload(e.target.files?.[0])} /></label>}
                 {photoAsset && <p className="text-sm text-emerald-700">Private photo saved</p>}
                 <label className={label}>Physical rack / bin<select value={location} onChange={(e) => setLocation(e.target.value)} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-base"><option value="">Choose free location</option>{data?.operations?.locations.filter((v) => !data.occupied.includes(v)).map((v) => <option key={v}>{v}</option>)}</select></label>
-                <label className="flex gap-2 text-sm"><input type="checkbox" checked={verified} onChange={(e) => setVerified(e.target.checked)} />I inspected the actual items, recorded their condition and physically placed them in the selected location.</label>
-                <Button className="w-full" disabled={busy || !verified || !photoAsset || !location} onClick={() => run(() => action({ action: "store", photoAsset, location, physicalAcceptance: true, itemsVerified: true }))}>Confirm Stored / Saman jama hua</Button>
+                <p className="text-sm text-slate-500">Tap karne ka matlab: aapne saman check kiya, photo li, aur physically selected location par rakh diya. AI sirf suggest karta hai — final check aapka hai.</p>
+                <Button className="w-full" disabled={busy || !photoAsset || !location} onClick={() => run(() => action({ action: "store", photoAsset, location, physicalAcceptance: true, itemsVerified: true }))}>Approve & store / Saman jama hua</Button>
+                {!photoAsset && <p className="text-sm text-amber-800">Photo chahiye — upar se photo lein, ya check-in ke Step 4 wali photo use hogi.</p>}
               </>}
               {selected.state === "STORED" && <>
                 {selected.paymentState === "pending" && <Button variant="outline" disabled={busy} onClick={() => { if (window.confirm(`Confirm ${money(selected.amountPaise)} cash physically received?`)) run(() => action({ action: "payment", state: "paid", method: "cash", reference: selected.receiptNumber, reason: "Cash physically counted at counter" })); }}>Record cash received / Cash mila</Button>}
@@ -188,7 +252,7 @@ export function PilotWorkspace() {
           </section>
         </div>
         <section className={`${card} space-y-4`}><div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-xl font-bold">Deposits and shift handover</h2>{manager && <a className="text-sm font-bold text-blue-900 underline" href="/api/pilot/export">Export CSV (500 rows/page)</a>}</div><div className="flex flex-wrap gap-3"><label className={`${label} min-w-0 flex-1`}>Search by token / Name / Phone / Rack<Input value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} /></label><label className={label}>Status<select className="min-h-11 rounded-lg border bg-white px-3 text-base" value={filter} onChange={(e) => { setFilter(e.target.value); setPage(1); }}><option value="">All states</option>{["REGISTERED", "STORED", "RETURNED", "CANCELLED"].map((v) => <option key={v}>{v}</option>)}</select></label></div><div className="grid gap-3 md:grid-cols-2">{data?.records.map((record) => <button key={record.id} className="rounded-xl border border-slate-200 p-4 text-left transition hover:border-cyan-600 focus-visible:outline-cyan-600" onClick={() => run(() => selectRecord(record))}><span className="font-mono text-sm font-bold text-blue-900">{record.receiptNumber}</span><span className="mt-2 block font-bold">{record.visitorName}</span><span className="text-sm text-slate-600">{record.state} · {record.location || "Not stored"}</span>{record.state === "STORED" && now - new Date(record.storedAt!).getTime() > 10_800_000 && <span className="mt-2 block text-sm font-bold text-red-700">Overdue &gt;3h / Saman lena baki</span>}</button>)}</div>{data?.records.length === 0 && <p>No matching records / Abhi koi record nahi hai.</p>}<div className="flex items-center gap-3"><Button variant="outline" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</Button><p className="text-sm">Page {page} · {data?.total || 0} records</p><Button variant="outline" disabled={!data || page * 25 >= data.total} onClick={() => setPage(page + 1)}>Next</Button></div></section>
-        {manager && <details className={card}><summary className="cursor-pointer text-lg font-bold">Manager: capacity, pricing and staff</summary><div className="mt-5 grid gap-6 lg:grid-cols-2"><form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); run(async () => { await send("/api/pilot/operations", { ...config, locations: config.locations.split("\n").filter(Boolean), acceptedItems: config.acceptedItems.split("\n").filter(Boolean), prohibitedItems: config.prohibitedItems.split("\n").filter(Boolean) }); setNotice("Operations saved"); }); }}><label className={label}>Operating hours<Input value={config.hours} onChange={(e) => setConfig({ ...config, hours: e.target.value })} /></label>{(["locations", "acceptedItems", "prohibitedItems"] as const).map((key) => <label key={key} className={label}>{key} (one per line)<textarea className="min-h-20 rounded-lg border p-3 text-base" value={config[key]} onChange={(e) => setConfig({ ...config, [key]: e.target.value })} /></label>)}<label className={label}>Fee per deposit, paise (100 paise = ₹1)<Input type="number" min={0} max={100000} value={config.feePaise} onChange={(e) => setConfig({ ...config, feePaise: Number(e.target.value) })} /></label><label className={label}>Visitor pricing terms<Input value={config.pricingTerms} onChange={(e) => setConfig({ ...config, pricingTerms: e.target.value })} /></label><label className={label}>Photo retention days (1-90)<Input type="number" min={1} max={90} value={config.retentionDays} onChange={(e) => setConfig({ ...config, retentionDays: Number(e.target.value) })} /></label><Button disabled={busy}>Save capacity and pricing</Button><Button type="button" variant="outline" onClick={() => { if (data.operations) setConfig({ ...data.operations, locations: data.operations.locations.join("\n"), acceptedItems: data.operations.acceptedItems.join("\n"), prohibitedItems: data.operations.prohibitedItems.join("\n") }); }}>Load saved settings</Button></form><section className="space-y-3"><h3 className="font-bold">Staff invitations</h3><label className={label}>Staff name<Input value={invite.name} onChange={(e) => setInvite({ ...invite, name: e.target.value })} /></label><label className={label}>Staff phone<Input type="tel" value={invite.phone} onChange={(e) => setInvite({ ...invite, phone: e.target.value })} /></label><label className={label}>Staff email (login uses email)<Input type="email" value={invite.email} onChange={(e) => setInvite({ ...invite, email: e.target.value })} /></label><label className={label}>Role<select className="min-h-11 rounded-lg border p-2 text-base" value={invite.role} onChange={(e) => setInvite({ ...invite, role: e.target.value })}><option value="operator">Operator</option><option value="admin">Venue manager</option></select></label><Button disabled={busy} onClick={() => run(async () => { const value = await send<{ inviteToken: string }>("/api/pilot/staff", { action: "invite", ...invite }); setInviteToken(value.inviteToken); })}>Create invitation (48h)</Button>{inviteToken && <p className="break-all rounded-lg bg-slate-50 p-3 text-sm">Share securely with this staff member. Login with OTP and invitation token: {inviteToken}</p>}{data.staff.map((member) => <div key={member._id} className="rounded-xl border p-3 text-sm"><p className="font-bold">{member.name} · {member.role} · {member.isActive ? "Active" : "Revoked"}</p><p>{member.phone}{member.email ? ` · ${member.email}` : ""}</p>{member._id !== data.actor.operatorId && <div className="mt-2 flex gap-2"><Button size="sm" variant="outline" disabled={busy} onClick={() => run(async () => { await send("/api/pilot/staff", { action: "revoke", operatorId: member._id }); })}>Revoke</Button><Button size="sm" variant="outline" disabled={busy} onClick={() => run(async () => { await send("/api/pilot/staff", { action: "role", operatorId: member._id, role: member.role === "admin" ? "operator" : "admin" }); })}>Change role</Button></div>}</div>)}<p className="text-sm text-slate-600">Venue fee collections: {money(data.stats.reduce((total, row) => total + row.collectedPaise, 0))}. This is venue cash, not SafeTag platform revenue.</p></section></div></details>}
+        {manager && <details className={card}><summary className="cursor-pointer text-lg font-bold">Venue settings / Capacity, pricing and staff</summary><div className="mt-5 grid gap-6 lg:grid-cols-2"><form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); run(async () => { await send("/api/pilot/operations", { ...config, locations: config.locations.split("\n").filter(Boolean), acceptedItems: config.acceptedItems.split("\n").filter(Boolean), prohibitedItems: config.prohibitedItems.split("\n").filter(Boolean) }); setNotice("Operations saved"); }); }}><label className={label}>Operating hours<Input value={config.hours} onChange={(e) => setConfig({ ...config, hours: e.target.value })} /></label>{(["locations", "acceptedItems", "prohibitedItems"] as const).map((key) => <label key={key} className={label}>{key} (one per line)<textarea className="min-h-20 rounded-lg border p-3 text-base" value={config[key]} onChange={(e) => setConfig({ ...config, [key]: e.target.value })} /></label>)}<label className={label}>Fee per deposit, paise (100 paise = ₹1)<Input type="number" min={0} max={100000} value={config.feePaise} onChange={(e) => setConfig({ ...config, feePaise: Number(e.target.value) })} /></label><label className={label}>Visitor pricing terms<Input value={config.pricingTerms} onChange={(e) => setConfig({ ...config, pricingTerms: e.target.value })} /></label><label className={label}>Photo retention days (1-90)<Input type="number" min={1} max={90} value={config.retentionDays} onChange={(e) => setConfig({ ...config, retentionDays: Number(e.target.value) })} /></label><Button disabled={busy}>Save capacity and pricing</Button><Button type="button" variant="outline" onClick={() => { if (data.operations) setConfig({ ...data.operations, locations: data.operations.locations.join("\n"), acceptedItems: data.operations.acceptedItems.join("\n"), prohibitedItems: data.operations.prohibitedItems.join("\n") }); }}>Load saved settings</Button></form><section className="space-y-3"><h3 className="font-bold">Staff invitations</h3><label className={label}>Staff name<Input value={invite.name} onChange={(e) => setInvite({ ...invite, name: e.target.value })} /></label><label className={label}>Staff phone<Input type="tel" value={invite.phone} onChange={(e) => setInvite({ ...invite, phone: e.target.value })} /></label><label className={label}>Staff email (login uses email)<Input type="email" value={invite.email} onChange={(e) => setInvite({ ...invite, email: e.target.value })} /></label><label className={label}>Role<select className="min-h-11 rounded-lg border p-2 text-base" value={invite.role} onChange={(e) => setInvite({ ...invite, role: e.target.value })}><option value="operator">Operator</option><option value="admin">Venue manager</option></select></label><Button disabled={busy} onClick={() => run(async () => { const value = await send<{ inviteToken: string }>("/api/pilot/staff", { action: "invite", ...invite }); setInviteToken(value.inviteToken); })}>Create invitation (48h)</Button>{inviteToken && <p className="break-all rounded-lg bg-slate-50 p-3 text-sm">Share securely with this staff member. Login with OTP and invitation token: {inviteToken}</p>}{data.staff.map((member) => <div key={member._id} className="rounded-xl border p-3 text-sm"><p className="font-bold">{member.name} · {member.role} · {member.isActive ? "Active" : "Revoked"}</p><p>{member.phone}{member.email ? ` · ${member.email}` : ""}</p>{member._id !== data.actor.operatorId && <div className="mt-2 flex gap-2"><Button size="sm" variant="outline" disabled={busy} onClick={() => run(async () => { await send("/api/pilot/staff", { action: "revoke", operatorId: member._id }); })}>Revoke</Button><Button size="sm" variant="outline" disabled={busy} onClick={() => run(async () => { await send("/api/pilot/staff", { action: "role", operatorId: member._id, role: member.role === "admin" ? "operator" : "admin" }); })}>Change role</Button></div>}</div>)}<p className="text-sm text-slate-600">Venue fee collections: {money(data.stats.reduce((total, row) => total + row.collectedPaise, 0))}. This is venue cash, not SafeTag platform revenue.</p></section></div></details>}
       </div>
       {selected && receipt?.collectionCode && selected.state === "STORED" && <div className="pilot-print-only" style={{ width: printer }}><h1>SAFETAG</h1><p>{data?.venue.name} · {data?.venue.city}</p><h2>{selected.receiptNumber}</h2><p>{selected.visitorName} · {selected.visitorPhone}</p><p>Stored: {date(selected.storedAt)}</p><ul>{selected.items.map((item, index) => <li key={index}>{item.quantity} × {item.name} · {item.condition}</li>)}</ul><p>{money(selected.amountPaise)} · {selected.paymentState}</p><p>{selected.pricingTerms}</p><QRCodeSVG value={`${typeof window !== "undefined" ? window.location.origin : ""}${receipt.receiptPath}`} size={140} /><p>Receipt view / Status dekhein</p><hr /><h2>COLLECTION COUPON</h2><p>Keep this coupon private. Show it at the counter. Is slip ko sambhal kar rakhein.</p><QRCodeSVG value={`STC:${selected.id}:${receipt.collectionCode}`} size={140} /><p className="break-all">{receipt.collectionCode}</p><p>Lost coupon? Manager verification required.</p></div>}
       <style jsx global>{`.pilot-print-only { display: none; } @media print { @page { margin: 2mm; } body { background: white !important; color: black !important; } body > * { visibility: hidden; } .pilot-no-print { display: none !important; } .pilot-print-only, .pilot-print-only * { visibility: visible; } .pilot-print-only { display: block; position: absolute; top: 0; left: 0; padding: 2mm; max-width: 100%; font: 11px/1.5 monospace; overflow-wrap: anywhere; } .pilot-print-only svg { max-width: 100%; height: auto; display: block; margin: 8px auto; } } @media (prefers-reduced-motion: reduce) { * { animation: none !important; scroll-behavior: auto !important; } }`}</style>
