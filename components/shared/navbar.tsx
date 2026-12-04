@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 
 const publicLinks = [
   { href: "/", label: "Home" },
+  { href: "/find-counter", label: "Counter dhoondhein" },
   { href: "/nearby", label: "Find Operators" },
   { href: "/#pricing", label: "Pricing" },
   { href: "/about", label: "About" }
