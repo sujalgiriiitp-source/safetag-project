@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { Menu, ShieldCheck, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ThemeToggle } from "@/components/shared/theme-toggle";
 
 const publicLinks = [
   { href: "/", label: "Home" },
@@ -37,7 +36,7 @@ export function Navbar() {
     <header className="sticky top-0 z-40 h-16 border-b border-slate-200 bg-white/85 shadow-sm backdrop-blur-xl">
       <div className="mx-auto flex h-full max-w-6xl items-center justify-between gap-4 px-6">
         <Link href="/" className="flex items-center gap-3 font-bold text-slate-950">
-          <span className="flex size-10 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm">
+          <span className="flex size-10 items-center justify-center rounded-xl bg-[#002858] text-white shadow-sm">
             <ShieldCheck className="size-5" />
           </span>
           <span className="text-lg text-slate-950">SafeTag</span>
@@ -48,7 +47,7 @@ export function Navbar() {
             <Link
               key={link.href}
               href={link.href}
-              className="text-sm font-medium text-slate-600 transition-colors hover:text-blue-700"
+              className="text-sm font-medium text-slate-600 transition-colors hover:text-[#002858]"
             >
               {link.label}
             </Link>
@@ -56,7 +55,6 @@ export function Navbar() {
         </nav>
 
         <div className="flex items-center gap-2">
-          <ThemeToggle />
           <Button asChild variant="outline" className="hidden sm:inline-flex">
             <Link href="/register">For Venues</Link>
           </Button>
