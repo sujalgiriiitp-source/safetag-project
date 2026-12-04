@@ -1,4 +1,5 @@
 import type { Custody } from "@/types/pilot";
+import { ID_TYPE_LABELS } from "@/types/pilot";
 import { sendEmail } from "@/lib/email";
 
 export interface DepositEmailStatus { sentTo: string[]; failed: string[] }
@@ -21,6 +22,7 @@ export function depositEmailContent(record: Custody, venueName: string, collecti
   const items = record.items.map((item) => `${item.quantity} × ${item.name}`).join(", ");
   const when = `${formatIst(record.createdAt)} (IST)`;
   const subject = `SafeTag deposit confirmed — ${record.receiptNumber} · ${venueName}`;
+  const idLine = record.idType ? `Aap apna ${ID_TYPE_LABELS[record.idType]}${record.idMasked ? ` (${record.idMasked})` : ""} dikha kar bhi saman le sakte hain — slip zaroori nahi.` : "";
   const text = [
     `Namaste ${record.visitorName},`,
     ``,
@@ -30,6 +32,7 @@ export function depositEmailContent(record: Custody, venueName: string, collecti
     `Date & time: ${when}`,
     `Receipt / Token: ${record.receiptNumber}`,
     `Collection code: ${collectionCode}`,
+    ...(idLine ? [``, idLine] : []),
     ``,
     `Your items will be returned only against the same token / collection coupon. Please keep this email safe and show the coupon at the counter to collect your items.`,
     ``,
@@ -44,6 +47,7 @@ export function depositEmailContent(record: Custody, venueName: string, collecti
     `<tr><td><strong>Receipt / Token</strong></td><td>${escapeHtml(record.receiptNumber)}</td></tr>`,
     `<tr><td><strong>Collection code</strong></td><td>${escapeHtml(collectionCode)}</td></tr>`,
     `</table>`,
+    ...(idLine ? [`<p>${escapeHtml(idLine)}</p>`] : []),
     `<p>Your items will be returned only against the same token / collection coupon. Please keep this email safe and show the coupon at the counter to collect your items.</p>`,
     `<p>— SafeTag</p>`,
   ].join("\n");
