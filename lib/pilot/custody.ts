@@ -13,7 +13,6 @@ import { CounterModel } from "@/models/Counter";
 import { hash, idSchema, keySchema, phone, PilotError, safeEqual, token } from "@/lib/pilot/security";
 import { getOtpProvider } from "@/lib/otp-provider";
 import { sendDepositConfirmationEmails, sendReturnConfirmationEmails } from "@/lib/pilot/deposit-email";
-import { scanIdCardFromImage } from "@/lib/vision";
 
 export const itemSchema = z.object({
   name: z.string().trim().min(1).max(80), quantity: z.number().int().min(1).max(20),
@@ -231,49 +230,42 @@ function normalizeName(value: string): string {
   return value.toLowerCase().replace(/[^a-z\s]/g, " ").replace(/\s+/g, " ").trim();
 }
 
-/** The visible tail of a masked number ("XXXX-XXXX-1234" → "1234", "XXXXX234F" → "234F"). */
-function visibleTail(masked: string): string {
-  return masked.replace(/^[X\- ]+/i, "").toUpperCase();
-}
-
 /**
  * Verifies a return by ID card instead of the paper coupon. The operator
- * scans the visitor's card; the server OCRs it and compares it with the
- * identity stored at check-in. Match rule: the number hash is equal, OR the
- * normalised holder name AND the last-4 are equal. On a match this issues a
- * single-use, 10-minute verification token (hash stored on the record) that
- * Mark Returned accepts in place of the collection code. The card photo is
- * used for OCR only and is never stored. No raw numbers are ever returned.
+ * scans the visitor's card ON THE DEVICE (Tesseract.js in the browser) and
+ * sends only the SHA-256 hash of the number + the OCR name — no card photo
+ * ever reaches the server. Match rule: the number hash is equal, OR the
+ * normalised holder name is equal. On a match this issues a single-use,
+ * 10-minute verification token (hash stored on the record) that Mark
+ * Returned accepts in place of the collection code. No raw numbers are
+ * ever returned.
  */
 export async function verifyIdForReturn(actor: AuthSession, id: string, input: unknown) {
-  const body = z.object({ imageBase64: z.string().min(1).max(10_000_000) }).strict().parse(input);
+  const body = z.object({
+    idHash: z.union([z.literal(""), z.string().trim().regex(/^[a-f0-9]{64}$/)]).default(""),
+    name: z.string().trim().max(120).default(""),
+    masked: z.string().trim().max(30).default("")
+  }).strict().parse(input);
   const record = await findCustody(actor, id);
   if (record.state !== "STORED") throw new PilotError(409, "STATE", "ID verification is available only while stored");
   if (!record.idHash && !record.idHolderName) throw new PilotError(409, "NO_ID", "Is record par ID save nahi hai — coupon se return karein");
-  // Sanitise here (dynamic import: media.ts imports this module, so a static
-  // import would close a module cycle). The card image is OCRed and discarded.
-  const { sanitizePhoto } = await import("@/lib/pilot/media");
-  const bytes = await sanitizePhoto(Buffer.from(String(body.imageBase64).split(",")[1] || "", "base64"));
-  const scanned = await scanIdCardFromImage(`data:image/jpeg;base64,${bytes.toString("base64")}`);
-  if (scanned.source === "unavailable") throw new PilotError(503, "AI_UNAVAILABLE", "ID scan abhi available nahi — coupon se return karein");
-  const scannedName = normalizeName(scanned.name);
+  const scannedName = normalizeName(body.name || "");
   const storedName = normalizeName(record.idHolderName || "");
-  const hashMatch = Boolean(scanned.idHash && record.idHash && scanned.idHash.length === record.idHash.length && safeEqual(scanned.idHash, record.idHash));
-  const scannedTail = visibleTail(scanned.masked || "");
-  const storedTail = visibleTail(record.idMasked || "");
-  const nameAndLast4 = Boolean(scannedName && storedName && scannedName === storedName && scannedTail && storedTail && scannedTail === storedTail);
-  if (!scanned.name && !scanned.idHash && !scanned.masked) {
+  const hashMatch = Boolean(body.idHash && record.idHash && body.idHash === record.idHash);
+  const nameMatch = Boolean(scannedName && storedName && scannedName === storedName);
+  const maskedMatch = Boolean(body.masked && record.idMasked && body.masked === record.idMasked);
+  if (!body.idHash && !scannedName && !body.masked) {
     return { matched: false, reason: "unreadable", matchedName: "", masked: record.idMasked ?? "" };
   }
-  if (!hashMatch && !nameAndLast4) {
-    return { matched: false, reason: "nomatch", matchedName: scanned.name || "", masked: record.idMasked ?? "" };
+  if (!hashMatch && !(nameMatch && maskedMatch)) {
+    return { matched: false, reason: "nomatch", matchedName: body.name || "", masked: record.idMasked ?? "" };
   }
-  const reason = hashMatch ? "hash" : "name-and-last4";
+  const reason = hashMatch ? "hash" : "name-masked";
   const idVerifyToken = randomBytes(32).toString("base64url");
   await CustodyModel.updateOne({ _id: record._id, venueId: actor.venueId }, {
     $set: { idVerifyHash: hash(idVerifyToken), idVerifyExpiresAt: new Date(Date.now() + 10 * 60 * 1000) }
   });
-  return { matched: true, reason, matchedName: scanned.name || "", masked: record.idMasked ?? "", idVerifyToken };
+  return { matched: true, reason, matchedName: body.name || "", masked: record.idMasked ?? "", idVerifyToken };
 }
 
 /**
