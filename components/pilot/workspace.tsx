@@ -8,7 +8,7 @@ import Link from "next/link";
 import { Camera, Package, RefreshCw, ScanLine } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { readApiJson } from "@/lib/api";
-import { ocrIdCard } from "@/lib/id-ocr";
+import { downscaleImage, ocrIdCard } from "@/lib/id-ocr";
 import { Navbar } from "@/components/shared/navbar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -26,6 +26,79 @@ type Workspace = {
   stats: { _id: string; count: number; collectedPaise: number }[]; integrations: Record<string, string | boolean>;
 };
 const newItem = (): CustodyItem => ({ name: "Mobile Phone", quantity: 1, condition: "No visible damage", notes: "" });
+
+// In-progress check-in draft: the Android camera app takes the foreground
+// when the operator photographs an item, and the browser tab can reload on
+// return — wiping every useState below. The draft survives that reload, so
+// the operator resumes where they left off instead of starting over.
+// Only the masked ID (last 4) + hash are ever kept — never the full ID
+// number, never the card photo.
+const DRAFT_KEY = "safetag-checkin-draft-v1";
+const DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
+type CheckinForm = { visitorName: string; visitorPhone: string; visitorEmail: string; guardianPhone: string; guardianEmail: string; visitorConsent: boolean; guardianConsent: boolean };
+type CheckinIdScan = { idType: IdType | ""; idHolderName: string; idMasked: string; idHash: string; idConsent: boolean };
+type CheckinDraft = { step: number; form: CheckinForm; items: CustodyItem[]; idScan: CheckinIdScan; stepPhoto: string; venueName: string; savedAt: number };
+const DEFAULT_FORM: CheckinForm = { visitorName: "", visitorPhone: "", visitorEmail: "", guardianPhone: "", guardianEmail: "", visitorConsent: false, guardianConsent: false };
+const DEFAULT_ID_SCAN: CheckinIdScan = { idType: "", idHolderName: "", idMasked: "", idHash: "", idConsent: false };
+const ID_TYPES: (IdType | "")[] = ["", "aadhaar", "pan", "admit", "icard", "other"];
+function sanitizeForm(value: unknown): CheckinForm {
+  const v = (value ?? {}) as Record<string, unknown>;
+  return {
+    visitorName: typeof v.visitorName === "string" ? v.visitorName : "",
+    visitorPhone: typeof v.visitorPhone === "string" ? v.visitorPhone : "",
+    visitorEmail: typeof v.visitorEmail === "string" ? v.visitorEmail : "",
+    guardianPhone: typeof v.guardianPhone === "string" ? v.guardianPhone : "",
+    guardianEmail: typeof v.guardianEmail === "string" ? v.guardianEmail : "",
+    visitorConsent: v.visitorConsent === true,
+    guardianConsent: v.guardianConsent === true,
+  };
+}
+function sanitizeItems(value: unknown): CustodyItem[] {
+  if (!Array.isArray(value) || value.length === 0) return [newItem()];
+  return value.slice(0, 20).map((raw) => {
+    const v = (raw ?? {}) as Record<string, unknown>;
+    const quantity = typeof v.quantity === "number" && Number.isFinite(v.quantity) ? Math.min(20, Math.max(1, Math.round(v.quantity))) : 1;
+    return {
+      name: typeof v.name === "string" && v.name ? v.name : "Mobile Phone",
+      quantity,
+      condition: typeof v.condition === "string" ? v.condition : "No visible damage",
+      notes: typeof v.notes === "string" ? v.notes : "",
+    };
+  });
+}
+function sanitizeIdScan(value: unknown): CheckinIdScan {
+  const v = (value ?? {}) as Record<string, unknown>;
+  return {
+    idType: ID_TYPES.includes(v.idType as IdType | "") ? (v.idType as IdType | "") : "",
+    idHolderName: typeof v.idHolderName === "string" ? v.idHolderName : "",
+    idMasked: typeof v.idMasked === "string" ? v.idMasked : "",
+    idHash: typeof v.idHash === "string" ? v.idHash : "",
+    idConsent: v.idConsent === true,
+  };
+}
+function readDraft(): CheckinDraft | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(DRAFT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CheckinDraft>;
+    if (!parsed || typeof parsed !== "object") return null;
+    if (typeof parsed.savedAt !== "number" || Date.now() - parsed.savedAt > DRAFT_TTL_MS) return null;
+    if (typeof parsed.step !== "number" || parsed.step < 1 || parsed.step > 5) return null;
+    return {
+      step: parsed.step,
+      form: sanitizeForm(parsed.form),
+      items: sanitizeItems(parsed.items),
+      idScan: sanitizeIdScan(parsed.idScan),
+      stepPhoto: typeof parsed.stepPhoto === "string" ? parsed.stepPhoto : "",
+      venueName: typeof parsed.venueName === "string" ? parsed.venueName : "",
+      savedAt: parsed.savedAt,
+    };
+  } catch { return null; }
+}
+function clearDraft(): void {
+  try { localStorage.removeItem(DRAFT_KEY); } catch { /* storage unavailable — the draft simply won't persist */ }
+}
 const money = (amount: number) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(amount / 100);
 const date = (value: unknown) => new Date(String(value)).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" });
 function subscribeOnline(update: () => void) {
@@ -48,17 +121,20 @@ export function PilotWorkspace() {
   const [emailStatus, setEmailStatus] = useState<{ sentTo: string[]; failed: string[] } | null>(null);
   const [returnEmailStatus, setReturnEmailStatus] = useState<{ sentTo: string[]; failed: string[] } | null>(null);
   const [requestKey, setRequestKey] = useState(() => crypto.randomUUID()); const [returnKey, setReturnKey] = useState(() => crypto.randomUUID());
-  const [form, setForm] = useState({ visitorName: "", visitorPhone: "", visitorEmail: "", guardianPhone: "", guardianEmail: "", visitorConsent: false, guardianConsent: false });
-  const [items, setItems] = useState<CustodyItem[]>([newItem()]);
+  // Restore the in-progress check-in after a camera-return reload (see DRAFT_KEY above).
+  const [initialDraft] = useState<CheckinDraft | null>(() => readDraft());
+  const [form, setForm] = useState<CheckinForm>(() => initialDraft?.form ?? DEFAULT_FORM);
+  const [items, setItems] = useState<CustodyItem[]>(() => initialDraft?.items ?? [newItem()]);
   const [photoAsset, setPhotoAsset] = useState(""); const [location, setLocation] = useState("");
-  const [step, setStep] = useState(1);
-  const [stepPhoto, setStepPhoto] = useState(""); const [stepPhotoPreview, setStepPhotoPreview] = useState("");
+  const [step, setStep] = useState(() => initialDraft?.step ?? 1);
+  const [stepPhoto, setStepPhoto] = useState(() => initialDraft?.stepPhoto ?? "");
+  const [stepPhotoPreview, setStepPhotoPreview] = useState(() => initialDraft?.stepPhoto ?? "");
   const [aiSuggestions, setAiSuggestions] = useState<string[]>([]);
   const [aiState, setAiState] = useState<"idle" | "checking" | "done" | "unavailable">("idle");
   const [collectionCode, setCollectionCode] = useState(""); const [verified, setVerified] = useState(false);
   // ID-card scan for slip-free return: scanned once at check-in, matched at return.
   // Only the masked number (last 4) + a hash are stored — never the full number, never the card photo.
-  const [idScan, setIdScan] = useState<{ idType: IdType | ""; idHolderName: string; idMasked: string; idHash: string; idConsent: boolean }>({ idType: "", idHolderName: "", idMasked: "", idHash: "", idConsent: false });
+  const [idScan, setIdScan] = useState<CheckinIdScan>(() => initialDraft?.idScan ?? DEFAULT_ID_SCAN);
   const [idScanState, setIdScanState] = useState<"idle" | "checking" | "done" | "unavailable">("idle");
   const [idVerifyToken, setIdVerifyToken] = useState("");
   const [idVerifyState, setIdVerifyState] = useState<"idle" | "checking" | "done">("idle");
@@ -84,6 +160,30 @@ export function PilotWorkspace() {
       .catch((e) => { if (!controller.signal.aborted) setError(e.message); });
     return () => controller.abort();
   }, [page, filter, search]);
+  // Never show one venue's draft on another venue's counter.
+  useEffect(() => {
+    const venueName = data?.venue.name;
+    if (!venueName) return;
+    const draft = readDraft();
+    if (draft && draft.venueName && draft.venueName !== venueName) {
+      clearDraft();
+      setForm(DEFAULT_FORM); setItems([newItem()]); setStep(1); setStepPhoto(""); setStepPhotoPreview(""); setAiSuggestions([]); setAiState("idle");
+      setIdScan(DEFAULT_ID_SCAN); setIdScanState("idle");
+    }
+  }, [data?.venue.name]);
+  // Save the in-progress check-in on every change, so a camera-return tab
+  // reload resumes it. Skipped while a record is open (nothing in progress),
+  // and an untouched step-1 form removes the key instead of saving it.
+  useEffect(() => {
+    if (selected) return;
+    try {
+      const untouched = step === 1 && !stepPhoto && !idScan.idHolderName && !idScan.idMasked && !idScan.idHash
+        && !form.visitorName && !form.visitorPhone && !form.visitorEmail && !form.guardianPhone && !form.guardianEmail;
+      if (untouched) { localStorage.removeItem(DRAFT_KEY); return; }
+      const draft: CheckinDraft = { step, form, items, idScan, stepPhoto, venueName: data?.venue.name ?? "", savedAt: Date.now() };
+      localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+    } catch { /* storage full or unavailable — the check-in still works, it just won't survive a reload */ }
+  }, [step, form, items, idScan, stepPhoto, data?.venue.name, selected]);
 
   async function run(work: () => Promise<void>) {
     if (!online) { setError("Internet required. Action not submitted / Offline mein record confirm nahi hua."); return; }
@@ -118,6 +218,8 @@ export function PilotWorkspace() {
       const result = await send<{ record: RecordView; receiptPath: string; collectionCode: string; replayed?: boolean; email?: { sentTo: string[]; failed: string[] } }>("/api/pilot/deposits", { ...form, items, requestKey, ...(hasId ? { idType: idScan.idType || "other", idHolderName: idScan.idHolderName, idMasked: idScan.idMasked, idHash: idScan.idHash, idConsent: idScan.idConsent } : {}) });
       setSelected(result.record); setReceipt(result); setPhotoAsset(""); setLocation(""); setVerified(false);
       setEmailStatus(result.email ?? null); setReturnEmailStatus(null);
+      // The check-in is done — the draft must not come back on the next reload.
+      clearDraft();
       // The scanned ID belongs to this registration only — clear it so the next visitor never inherits it.
       setIdScan({ idType: "", idHolderName: "", idMasked: "", idHash: "", idConsent: false }); setIdScanState("idle");
       if (!result.replayed && stepPhoto) {
@@ -157,13 +259,21 @@ export function PilotWorkspace() {
       setPhotoAsset(result.assetId); setNotice("Private photo saved. Inspect actual items before acceptance.");
     });
   }
-  /** Step 4 photo: keep the image locally, then ask the existing AI detector for category suggestions. Suggestions only — never approval. */
+  /** Step 4 photo: downscale first (a full-res phone photo is often >5MB,
+   * and its ~8–16MB base64 string is what pressures the tab into reloading
+   * when the camera returns), keep the small image locally, then ask the
+   * existing AI detector for category suggestions. Suggestions only — never approval. */
   async function detectPhoto(file: File) {
-    if (file.size > 5 * 1024 * 1024) { setError("Photo must be under 5 MB"); return; }
     const imageBase64 = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = reject; reader.readAsDataURL(file); });
-    setStepPhoto(imageBase64); setStepPhotoPreview(URL.createObjectURL(file)); setAiState("checking"); setAiSuggestions([]); setError("");
+    // Same canvas downscale as the ID scan (max 1600px, JPEG ~0.85). If it
+    // fails, keep the original — the size guard below still applies.
+    let small = imageBase64;
+    try { small = await downscaleImage(imageBase64); } catch { /* keep original */ }
+    const approxBytes = Math.floor(((small.split(",")[1]?.length ?? 0) * 3) / 4);
+    if (approxBytes > 5 * 1024 * 1024) { setError("Photo must be under 5 MB"); return; }
+    setStepPhoto(small); setStepPhotoPreview(small); setAiState("checking"); setAiSuggestions([]); setError("");
     try {
-      const detected = await readApiJson<{ detectedItems?: string[]; source?: string; warning?: string }>(await fetch("/api/ai/detect-items", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ imageBase64, fileName: file.name, venueType: data?.venue.type || "exam" }) }), "Could not detect items");
+      const detected = await readApiJson<{ detectedItems?: string[]; source?: string; warning?: string }>(await fetch("/api/ai/detect-items", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ imageBase64: small, fileName: file.name, venueType: data?.venue.type || "exam" }) }), "Could not detect items");
       setAiSuggestions(detected.detectedItems ?? []);
       setAiState(detected.source === "google-vision" || detected.source === "demo-filename" ? "done" : "unavailable");
     } catch { setAiState("unavailable"); setAiSuggestions([]); }
@@ -322,10 +432,11 @@ export function PilotWorkspace() {
               {step > 1 && <Button type="button" variant="outline" onClick={() => setStep(step - 1)}>Back</Button>}
               {step < 5 && <Button type="button" className="flex-1" disabled={step === 1 ? !step1Ok || !visitorEmailOk || (hasId && !idScan.idConsent) : step === 2 ? !guardianEmailOk : step === 3 ? !step3Ok : step === 4 ? !stepPhoto : false} onClick={() => setStep(step + 1)}>Next</Button>}
             </div>
-            {selected && <button type="button" className="text-sm text-blue-800 underline" onClick={() => { if (!window.confirm("Start a different visitor? Retry the same request after a network error instead.")) return; setRequestKey(crypto.randomUUID()); setForm({ visitorName: "", visitorPhone: "", visitorEmail: "", guardianPhone: "", guardianEmail: "", visitorConsent: false, guardianConsent: false }); setItems([newItem()]); setSelected(null); setReceipt(null); setEmailStatus(null); setReturnEmailStatus(null); setStep(1); setStepPhoto(""); setStepPhotoPreview(""); setAiSuggestions([]); setAiState("idle"); setPhotoAsset(""); setLocation(""); setIdScan({ idType: "", idHolderName: "", idMasked: "", idHash: "", idConsent: false }); setIdScanState("idle"); setIdVerifyToken(""); setIdVerifyResult(null); setIdVerifyState("idle"); }}>Start another visitor</button>}
+            {selected && <button type="button" className="text-sm text-blue-800 underline" onClick={() => { if (!window.confirm("Start a different visitor? Retry the same request after a network error instead.")) return; clearDraft(); setRequestKey(crypto.randomUUID()); setForm({ visitorName: "", visitorPhone: "", visitorEmail: "", guardianPhone: "", guardianEmail: "", visitorConsent: false, guardianConsent: false }); setItems([newItem()]); setSelected(null); setReceipt(null); setEmailStatus(null); setReturnEmailStatus(null); setStep(1); setStepPhoto(""); setStepPhotoPreview(""); setAiSuggestions([]); setAiState("idle"); setPhotoAsset(""); setLocation(""); setIdScan({ idType: "", idHolderName: "", idMasked: "", idHash: "", idConsent: false }); setIdScanState("idle"); setIdVerifyToken(""); setIdVerifyResult(null); setIdVerifyState("idle"); }}>Start another visitor</button>}
           </form>
 
           <section className={`${card} space-y-4`}><h2 className="text-xl font-bold">Storage and verified return</h2>
+            <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Return ke liye ID dikhana zaroori hai — coupon se record milega, lekin saman ID verify hone par hi milega. Aadhaar zaroori nahi, koi bhi ID chalegi.</p>
             <Button variant="outline" onClick={() => setScanning(!scanning)}>{scanning ? "Close camera" : "Scan collection coupon"}</Button>
             {scanning && <div className="max-w-sm"><Scanner onScan={(codes) => codes[0]?.rawValue && scan(codes[0].rawValue)} onError={() => { setError("Camera unavailable. Enter the collection code manually."); setScanning(false); }} /></div>}
             {!selected ? <p className="text-sm text-slate-500">Register a visitor or select a record below. Name/phone search never authorizes release.</p> : <>
@@ -343,15 +454,15 @@ export function PilotWorkspace() {
                 {selected.paymentState === "pending" && <Button variant="outline" disabled={busy} onClick={() => { if (window.confirm(`Confirm ${money(selected.amountPaise)} cash physically received?`)) run(() => action({ action: "payment", state: "paid", method: "cash", reference: selected.receiptNumber, reason: "Cash physically counted at counter" })); }}>Record cash received / Cash mila</Button>}
                 <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Compare photo, quantities and condition. Do not release based on a name or phone search alone.</p>
                 <label className={label}>Separate collection code / Printed coupon<Input value={collectionCode} autoComplete="off" onChange={(e) => setCollectionCode(e.target.value.trim())} /></label>
-                {(selected.idType || selected.idMasked || selected.idHolderName) ? <div className="rounded-xl border border-slate-200 p-3">
+                <div className="rounded-xl border border-slate-200 p-3">
                   <p className="font-bold">ID card se verify karein</p>
-                  <p className="mt-1 text-sm text-slate-500">Visitor wahi {selected.idType ? ID_TYPE_LABELS[selected.idType] : "ID card"}{selected.idMasked ? ` (${selected.idMasked})` : ""} dikhaye — scan karke match hoga, tabhi coupon ke bina return hoga. Card ki photo save nahi hoti.</p>
+                  <p className="mt-1 text-sm text-slate-500">{(selected.idType || selected.idMasked || selected.idHolderName) ? <>Visitor wahi {selected.idType ? ID_TYPE_LABELS[selected.idType] : "ID card"}{selected.idMasked ? ` (${selected.idMasked})` : ""} dikhaye — scan karke match hoga, tabhi return hoga. Card ki photo save nahi hoti.</> : "Visitor koi bhi ID card dikhaye (Aadhaar, PAN, admit card, I-card) — scan karke naam match hoga, tabhi return hoga. Card ki photo save nahi hoti."}</p>
                   <label className="mt-2 inline-flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm font-bold"><ScanLine className="size-4" />ID card scan karein<input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" className="hidden" disabled={idVerifyState === "checking"} onChange={(e) => { const f = e.target.files?.[0]; if (f) void verifyIdCard(f); }} /></label>
                   {idVerifyState === "checking" && <p className="mt-2 text-sm text-slate-500">ID verify kar raha hai...</p>}
-                  {idVerifyResult && <p className={`mt-2 rounded-xl p-3 text-sm font-bold ${idVerifyResult.matched ? "bg-emerald-50 text-emerald-900" : "bg-red-50 text-red-900"}`}>{idVerifyResult.matched ? `✓ ID match hua — ${idVerifyResult.reason === "hash" ? "Number match hua" : "Naam + aakhri 4 digit match hue"}${idVerifyResult.matchedName ? ` (${idVerifyResult.matchedName})` : ""}` : "Yeh card is saman se match nahi hua — coupon se try karein ya manager ko bulayein"}</p>}
-                </div> : <p className="text-sm text-slate-500">Is record par ID save nahi hai — coupon se return karein.</p>}
-                <label className="flex gap-2 text-sm"><input type="checkbox" checked={verified} onChange={(e) => setVerified(e.target.checked)} />{idVerifyToken ? "Items match the record and have been physically handed to the ID-verified visitor." : "Items match the record and have been physically handed to the coupon holder."}</label>
-                <Button className="w-full min-h-12" disabled={busy || !verified || (!collectionCode && !idVerifyToken)} onClick={() => { if (window.confirm(`Have you physically returned all items to ${selected.visitorName}?`)) run(() => action({ action: "return", requestKey: returnKey, collectionCode: collectionCode || "", idVerifyToken: idVerifyToken || "", physicalHandover: true, itemsVerified: true })); }}>Mark Returned / Saman wapas diya</Button>
+                  {idVerifyResult && <p className={`mt-2 rounded-xl p-3 text-sm font-bold ${idVerifyResult.matched ? "bg-emerald-50 text-emerald-900" : "bg-red-50 text-red-900"}`}>{idVerifyResult.matched ? `✓ ID match hua — ${idVerifyResult.reason === "hash" ? "Number match hua" : idVerifyResult.reason === "name-masked" ? "Naam + aakhri 4 digit match hue" : "Naam match hua (ID dekha gaya)"}${idVerifyResult.matchedName ? ` (${idVerifyResult.matchedName})` : ""}` : "Yeh card is saman se match nahi hua — sahi ID dobara scan karein ya manager ko bulayein"}</p>}
+                </div>
+                <label className="flex gap-2 text-sm"><input type="checkbox" checked={verified} onChange={(e) => setVerified(e.target.checked)} />Items match the record and have been physically handed to the ID-verified visitor.</label>
+                <Button className="w-full min-h-12" disabled={busy || !verified || !idVerifyToken} onClick={() => { if (window.confirm(`Have you physically returned all items to ${selected.visitorName}?`)) run(() => action({ action: "return", requestKey: returnKey, collectionCode: collectionCode || "", idVerifyToken: idVerifyToken || "", physicalHandover: true, itemsVerified: true })); }}>Mark Returned / Saman wapas diya</Button>
               </>}
               {selected.state === "RETURNED" && <p className="rounded-xl bg-emerald-50 p-4 font-bold text-emerald-900">Returned. Collection authorization expired. {date(selected.returnedAt)}</p>}
               {selected.incident && <p className="rounded-xl bg-red-50 p-3 text-sm text-red-900">OPEN INCIDENT: {selected.incident}</p>}
@@ -365,7 +476,7 @@ export function PilotWorkspace() {
         <section className={`${card} space-y-4`}><div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-xl font-bold">Deposits and shift handover</h2>{manager && <a className="text-sm font-bold text-blue-900 underline" href="/api/pilot/export">Export CSV (500 rows/page)</a>}</div><div className="flex flex-wrap gap-3"><label className={`${label} min-w-0 flex-1`}>Search by token / Name / Phone / Rack<Input value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} /></label><label className={label}>Status<select className="min-h-11 rounded-lg border bg-white px-3 text-base" value={filter} onChange={(e) => { setFilter(e.target.value); setPage(1); }}><option value="">All states</option>{["REGISTERED", "STORED", "RETURNED", "CANCELLED"].map((v) => <option key={v}>{v}</option>)}</select></label></div><div className="grid gap-3 md:grid-cols-2">{data?.records.map((record) => <button key={record.id} className="rounded-xl border border-slate-200 p-4 text-left transition hover:border-cyan-600 focus-visible:outline-cyan-600" onClick={() => run(() => selectRecord(record))}><span className="font-mono text-sm font-bold text-blue-900">{record.receiptNumber}</span><span className="mt-2 block font-bold">{record.visitorName}</span><span className="text-sm text-slate-600">{record.state} · {record.location || "Not stored"}</span>{record.state === "STORED" && now - new Date(record.storedAt!).getTime() > 10_800_000 && <span className="mt-2 block text-sm font-bold text-red-700">Overdue &gt;3h / Saman lena baki</span>}</button>)}</div>{data?.records.length === 0 && <p>No matching records / Abhi koi record nahi hai.</p>}<div className="flex items-center gap-3"><Button variant="outline" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</Button><p className="text-sm">Page {page} · {data?.total || 0} records</p><Button variant="outline" disabled={!data || page * 25 >= data.total} onClick={() => setPage(page + 1)}>Next</Button></div></section>
         {manager && <details className={card}><summary className="cursor-pointer text-lg font-bold">Venue settings / Capacity, pricing and staff</summary><div className="mt-5 grid gap-6 lg:grid-cols-2"><form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); run(async () => { await send("/api/pilot/operations", { ...config, locations: config.locations.split("\n").filter(Boolean), acceptedItems: config.acceptedItems.split("\n").filter(Boolean), prohibitedItems: config.prohibitedItems.split("\n").filter(Boolean) }); setNotice("Operations saved"); }); }}><label className={label}>Operating hours<Input value={config.hours} onChange={(e) => setConfig({ ...config, hours: e.target.value })} /></label>{(["locations", "acceptedItems", "prohibitedItems"] as const).map((key) => <label key={key} className={label}>{key} (one per line)<textarea className="min-h-20 rounded-lg border p-3 text-base" value={config[key]} onChange={(e) => setConfig({ ...config, [key]: e.target.value })} /></label>)}<label className={label}>Fee per deposit, paise (100 paise = ₹1)<Input type="number" min={0} max={100000} value={config.feePaise} onChange={(e) => setConfig({ ...config, feePaise: Number(e.target.value) })} /></label><label className={label}>Visitor pricing terms<Input value={config.pricingTerms} onChange={(e) => setConfig({ ...config, pricingTerms: e.target.value })} /></label><label className={label}>Photo retention days (1-90)<Input type="number" min={1} max={90} value={config.retentionDays} onChange={(e) => setConfig({ ...config, retentionDays: Number(e.target.value) })} /></label><Button disabled={busy}>Save capacity and pricing</Button><Button type="button" variant="outline" onClick={() => { if (data.operations) setConfig({ ...data.operations, locations: data.operations.locations.join("\n"), acceptedItems: data.operations.acceptedItems.join("\n"), prohibitedItems: data.operations.prohibitedItems.join("\n") }); }}>Load saved settings</Button></form><section className="space-y-3"><h3 className="font-bold">Staff invitations</h3><label className={label}>Staff name<Input value={invite.name} onChange={(e) => setInvite({ ...invite, name: e.target.value })} /></label><label className={label}>Staff phone<Input type="tel" value={invite.phone} onChange={(e) => setInvite({ ...invite, phone: e.target.value })} /></label><label className={label}>Staff email (login uses email)<Input type="email" value={invite.email} onChange={(e) => setInvite({ ...invite, email: e.target.value })} /></label><label className={label}>Role<select className="min-h-11 rounded-lg border p-2 text-base" value={invite.role} onChange={(e) => setInvite({ ...invite, role: e.target.value })}><option value="operator">Operator</option><option value="admin">Venue manager</option></select></label><Button disabled={busy} onClick={() => run(async () => { const value = await send<{ inviteToken: string }>("/api/pilot/staff", { action: "invite", ...invite }); setInviteToken(value.inviteToken); })}>Create invitation (48h)</Button>{inviteToken && <p className="break-all rounded-lg bg-slate-50 p-3 text-sm">Share securely with this staff member. Login with OTP and invitation token: {inviteToken}</p>}{data.staff.map((member) => <div key={member._id} className="rounded-xl border p-3 text-sm"><p className="font-bold">{member.name} · {member.role} · {member.isActive ? "Active" : "Revoked"}</p><p>{member.phone}{member.email ? ` · ${member.email}` : ""}</p>{member._id !== data.actor.operatorId && <div className="mt-2 flex gap-2"><Button size="sm" variant="outline" disabled={busy} onClick={() => run(async () => { await send("/api/pilot/staff", { action: "revoke", operatorId: member._id }); })}>Revoke</Button><Button size="sm" variant="outline" disabled={busy} onClick={() => run(async () => { await send("/api/pilot/staff", { action: "role", operatorId: member._id, role: member.role === "admin" ? "operator" : "admin" }); })}>Change role</Button></div>}</div>)}<p className="text-sm text-slate-600">Venue fee collections: {money(data.stats.reduce((total, row) => total + row.collectedPaise, 0))}. This is venue cash, not SafeTag platform revenue.</p></section></div></details>}
       </div>
-      {selected && receipt?.collectionCode && selected.state === "STORED" && <div className="pilot-print-only" style={{ width: printer }}><h1>SAFETAG</h1><p>{data?.venue.name} · {data?.venue.city}</p><h2>{selected.receiptNumber}</h2><p>{selected.visitorName} · {selected.visitorPhone}</p><p>Stored: {date(selected.storedAt)}</p><ul>{selected.items.map((item, index) => <li key={index}>{item.quantity} × {item.name} · {item.condition}</li>)}</ul><p>{money(selected.amountPaise)} · {selected.paymentState}</p><p>{selected.pricingTerms}</p>{selected.idType && <p>Return: coupon ya wahi {ID_TYPE_LABELS[selected.idType]}{selected.idMasked ? ` (${selected.idMasked})` : ""}</p>}<QRCodeSVG value={`${typeof window !== "undefined" ? window.location.origin : ""}${receipt.receiptPath}`} size={140} /><p>Receipt view / Status dekhein</p><hr /><h2>COLLECTION COUPON</h2><p>Keep this coupon private. Show it at the counter. Is slip ko sambhal kar rakhein.</p><QRCodeSVG value={`STC:${selected.id}:${receipt.collectionCode}`} size={140} /><p className="break-all">{receipt.collectionCode}</p><p>Lost coupon? Manager verification required.</p></div>}
+      {selected && receipt?.collectionCode && selected.state === "STORED" && <div className="pilot-print-only" style={{ width: printer }}><h1>SAFETAG</h1><p>{data?.venue.name} · {data?.venue.city}</p><h2>{selected.receiptNumber}</h2><p>{selected.visitorName} · {selected.visitorPhone}</p><p>Stored: {date(selected.storedAt)}</p><ul>{selected.items.map((item, index) => <li key={index}>{item.quantity} × {item.name} · {item.condition}</li>)}</ul><p>{money(selected.amountPaise)} · {selected.paymentState}</p><p>{selected.pricingTerms}</p>{selected.idType ? <p>Return: ID verify zaroori — {ID_TYPE_LABELS[selected.idType]}{selected.idMasked ? ` (${selected.idMasked})` : ""} ya koi bhi ID; coupon se sirf record milega</p> : <p>Return: ID verify zaroori — koi bhi ID dikhaye; coupon se sirf record milega</p>}<QRCodeSVG value={`${typeof window !== "undefined" ? window.location.origin : ""}${receipt.receiptPath}`} size={140} /><p>Receipt view / Status dekhein</p><hr /><h2>COLLECTION COUPON</h2><p>Keep this coupon private. Show it at the counter. Is slip ko sambhal kar rakhein.</p><QRCodeSVG value={`STC:${selected.id}:${receipt.collectionCode}`} size={140} /><p className="break-all">{receipt.collectionCode}</p><p>Lost coupon? Manager verification required.</p></div>}
       <style jsx global>{`.pilot-print-only { display: none; } @media print { @page { margin: 2mm; } body { background: white !important; color: black !important; } body > * { visibility: hidden; } .pilot-no-print { display: none !important; } .pilot-print-only, .pilot-print-only * { visibility: visible; } .pilot-print-only { display: block; position: absolute; top: 0; left: 0; padding: 2mm; max-width: 100%; font: 11px/1.5 monospace; overflow-wrap: anywhere; } .pilot-print-only svg { max-width: 100%; height: auto; display: block; margin: 8px auto; } } @media (prefers-reduced-motion: reduce) { * { animation: none !important; scroll-behavior: auto !important; } }`}</style>
     </main>
   </div>;
