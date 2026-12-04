@@ -31,6 +31,11 @@ export const metadata: Metadata = {
     description: "India's first QR-based secure deposit system"
   },
   manifest: "/manifest.json",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "SafeTag"
+  },
   icons: {
     icon: "/icons/safetag-icon.svg",
     apple: "/icons/safetag-icon.svg",
@@ -50,7 +55,7 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" suppressHydrationWarning>
-      <body className="min-h-screen font-sans">
+      <body className="min-h-dvh font-sans">
         <Providers>
           <ServiceWorkerRegister />
           {children}
