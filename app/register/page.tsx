@@ -37,6 +37,7 @@ export default function RegisterVenuePage() {
   const [verifyingOtp, setVerifyingOtp] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submittedVenueName, setSubmittedVenueName] = useState("");
+  const [submittedManager, setSubmittedManager] = useState("");
 
   const venueTypeOptions = useMemo(
     () => Object.entries(VENUE_TYPE_META) as Array<[VenueType, (typeof VENUE_TYPE_META)[VenueType]]>,
@@ -104,6 +105,7 @@ export default function RegisterVenuePage() {
       });
       const data = await readApiJson<{ venue: { name: string } }>(response, "Venue registration failed");
       setSubmittedVenueName(data.venue.name);
+      setSubmittedManager(isEmailMode ? form.contactEmail : form.contactPhone);
       toast.success("Venue registration submitted");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not submit venue");
@@ -204,6 +206,13 @@ export default function RegisterVenuePage() {
                       <p className="mt-1 text-sm text-slate-600">
                         Submitted for review. Approval and WhatsApp delivery are not yet confirmed.
                       </p>
+                      {submittedManager ? (
+                        <p className="mt-3 rounded-lg bg-white p-3 text-sm text-slate-700">
+                          Venue manager login: <span className="font-bold break-all">{submittedManager}</span> — this
+                          {isEmailMode ? " email" : " number"} becomes this venue&apos;s manager. Admin approval is
+                          required before it can sign in as operator.
+                        </p>
+                      ) : null}
                       <p className="mt-3 text-sm font-semibold text-emerald-700">
                         Need help? WhatsApp: +91 6306601592
                       </p>
