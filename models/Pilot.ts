@@ -10,7 +10,7 @@ const custodySchema = new Schema<Custody>({
   _id: String, venueId: { type: String, required: true, index: true }, receiptNumber: { type: String, unique: true },
   requestKey: String, requestHash: String, nonce: String, receiptHash: { type: String, unique: true },
   collectionHash: String, collectionVersion: Number,
-  visitorName: String, visitorPhone: String, guardianPhone: String,
+  visitorName: String, visitorPhone: String, guardianPhone: String, guardianEmail: String,
   visitorConsent: Boolean, guardianConsent: Boolean, consentAt: Date,
   items: [{ _id: false, name: String, quantity: Number, condition: String, notes: String }],
   state: { type: String, enum: ["REGISTERED", "STORED", "RETURNED", "CANCELLED"], index: true },
