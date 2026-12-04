@@ -65,7 +65,7 @@ export default function AboutPage() {
             {[
               ["₹0", "Hardware needed to start with SafeTag"],
               ["Controlled pilot", "Running at reviewed venues"],
-              ["QR + photo + coupon", "On every deposit"],
+              ["QR + photo + ID", "On every deposit"],
               ["No app needed", "Visitors check in at the counter"]
             ].map(([value, label]) => (
               <div key={label} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
