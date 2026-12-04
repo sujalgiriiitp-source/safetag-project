@@ -232,7 +232,7 @@ export function PilotWorkspace() {
     const controller = new AbortController();
     fetch(`/api/pilot/workspace?page=${page}&state=${encodeURIComponent(filter)}&q=${encodeURIComponent(search)}`, { cache: "no-store", signal: controller.signal })
       .then((res) => readApiJson<Workspace>(res, "Workspace could not load"))
-      .then((next) => { if (!controller.signal.aborted) { setData(next); setNow(Date.now()); } })
+      .then((next) => { if (!controller.signal.aborted) { setData(next); setNow(Date.now()); setError(""); } })
       .catch((e) => { if (!controller.signal.aborted) setError(e.message); });
     return () => controller.abort();
   }, [page, filter, search]);
