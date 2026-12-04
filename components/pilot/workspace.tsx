@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
@@ -98,6 +98,82 @@ function readDraft(): CheckinDraft | null {
 }
 function clearDraft(): void {
   try { localStorage.removeItem(DRAFT_KEY); } catch { /* storage unavailable — the draft simply won't persist */ }
+}
+
+// In-page camera capture: on low-memory Android phones the native camera app
+// kills the background browser tab ("Unable to complete previous operation
+// due to low memory"), so the photo never comes back and the page reloads.
+// This captures inside the page with getUserMedia — the browser never leaves
+// the foreground, so there is no reload and no memory kill. The captured
+// frame (max 1600px, JPEG ~0.85) is handed to onCapture as a data URL; the
+// caller feeds it into the existing flow. Gallery stays as a fallback.
+function InPageCamera({ onCapture, disabled }: { onCapture: (dataUrl: string) => void; disabled?: boolean }) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const [open, setOpen] = useState(false);
+  const [cameraError, setCameraError] = useState("");
+
+  const stopCamera = useCallback(() => {
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+    setOpen(false);
+  }, []);
+
+  // Release the camera when this box unmounts (step change / record select).
+  useEffect(() => () => {
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (open && video && streamRef.current) {
+      video.srcObject = streamRef.current;
+      void video.play().catch(() => { /* autoplay blocked — the preview still shows on tap */ });
+    }
+  }, [open]);
+
+  async function startCamera() {
+    setCameraError("");
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      setCameraError("Camera ki permission dein ya gallery se photo chunein");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+      streamRef.current = stream;
+      setOpen(true);
+    } catch {
+      setCameraError("Camera ki permission dein ya gallery se photo chunein");
+    }
+  }
+
+  function capturePhoto() {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) return;
+    const scale = Math.min(1, 1600 / Math.max(video.videoWidth, video.videoHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+    canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+    stopCamera();
+    onCapture(dataUrl);
+  }
+
+  return <>
+    {!open && <Button type="button" variant="outline" disabled={disabled} onClick={() => void startCamera()}><Camera className="size-4" />Camera se photo lein</Button>}
+    {cameraError && <p className="mt-2 text-sm text-red-700">{cameraError}</p>}
+    {open && <div className="mt-2 space-y-2">
+      <video ref={videoRef} playsInline muted autoPlay className="max-h-64 w-full rounded-xl bg-black object-contain" />
+      <div className="flex gap-2">
+        <Button type="button" onClick={capturePhoto}>Photo lo</Button>
+        <Button type="button" variant="outline" onClick={stopCamera}>Band karein</Button>
+      </div>
+    </div>}
+  </>;
 }
 const money = (amount: number) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(amount / 100);
 const date = (value: unknown) => new Date(String(value)).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" });
@@ -208,6 +284,7 @@ export function PilotWorkspace() {
   }
   async function checkin(event: FormEvent) {
     event.preventDefault();
+    // Enter key on an early step moves forward instead of registering.
     if (step !== 5) {
       // Same gate as the Next button: Step 4 needs the one photo before moving on.
       if (step === 4 && !stepPhoto) { setError("Saman ki photo lena zaroori hai — ek baar photo lein, yehi photo check-in, store aur receipt sab ke liye use hogi."); return; }
@@ -220,6 +297,7 @@ export function PilotWorkspace() {
       // The check-in is done — the draft must not come back on the next reload.
       clearDraft();
       // The scanned ID belongs to this registration only — clear it so the next visitor never inherits it.
+      setIdScan({ idType: "", idHolderName: "", idMasked: "", idHash: "", idConsent: false }); setIdScanState("idle");
       if (!result.replayed && stepPhoto) {
         // One photo for the whole flow: upload Step 4's photo now, retry once on failure.
         let savedAssetId = "";
@@ -263,6 +341,10 @@ export function PilotWorkspace() {
    * existing AI detector for category suggestions. Suggestions only — never approval. */
   async function detectPhoto(file: File) {
     const imageBase64 = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = reject; reader.readAsDataURL(file); });
+    await processItemPhoto(imageBase64, file.name);
+  }
+  /** Same logic as detectPhoto, but from an in-page camera capture (data URL) instead of a file. */
+  async function processItemPhoto(imageBase64: string, fileName: string) {
     // Same canvas downscale as the ID scan (max 1600px, JPEG ~0.85). If it
     // fails, keep the original — the size guard below still applies.
     let small = imageBase64;
@@ -271,7 +353,7 @@ export function PilotWorkspace() {
     if (approxBytes > 5 * 1024 * 1024) { setError("Photo must be under 5 MB"); return; }
     setStepPhoto(small); setStepPhotoPreview(small); setAiState("checking"); setAiSuggestions([]); setError("");
     try {
-      const detected = await readApiJson<{ detectedItems?: string[]; source?: string; warning?: string }>(await fetch("/api/ai/detect-items", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ imageBase64: small, fileName: file.name, venueType: data?.venue.type || "exam" }) }), "Could not detect items");
+      const detected = await readApiJson<{ detectedItems?: string[]; source?: string; warning?: string }>(await fetch("/api/ai/detect-items", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ imageBase64: small, fileName, venueType: data?.venue.type || "exam" }) }), "Could not detect items");
       setAiSuggestions(detected.detectedItems ?? []);
       setAiState(detected.source === "google-vision" || detected.source === "demo-filename" ? "done" : "unavailable");
     } catch { setAiState("unavailable"); setAiSuggestions([]); }
@@ -280,6 +362,10 @@ export function PilotWorkspace() {
   async function scanIdCard(file: File) {
     if (file.size > 5 * 1024 * 1024) { setError("Photo must be under 5 MB"); return; }
     const imageBase64 = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = reject; reader.readAsDataURL(file); });
+    await processIdScan(imageBase64);
+  }
+  /** Same logic as scanIdCard, but from an in-page camera capture (data URL) instead of a file. */
+  async function processIdScan(imageBase64: string) {
     setIdScanState("checking"); setError("");
     try {
       const result = await ocrIdCard(imageBase64);
@@ -294,6 +380,11 @@ export function PilotWorkspace() {
     if (!selected) return;
     if (file.size > 5 * 1024 * 1024) { setError("Photo must be under 5 MB"); return; }
     const imageBase64 = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = reject; reader.readAsDataURL(file); });
+    await processIdVerify(imageBase64);
+  }
+  /** Same logic as verifyIdCard, but from an in-page camera capture (data URL) instead of a file. */
+  async function processIdVerify(imageBase64: string) {
+    if (!selected) return;
     setIdVerifyState("checking"); setError("");
     try {
       const scanned = await ocrIdCard(imageBase64);
@@ -374,7 +465,10 @@ export function PilotWorkspace() {
               <div className="rounded-xl border border-slate-200 p-3">
                 <p className="font-bold">ID card scan (optional)</p>
                 <p className="mt-1 text-sm text-slate-500">Aadhaar / PAN / admit card / I-card ki photo lein — naam aur number apne aap bhar jayega. Bina ID ke bhi check-in ho sakta hai. Card ki photo save nahi hoti.</p>
-                <label className="mt-2 inline-flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm font-bold"><ScanLine className="size-4" />ID card scan karein<input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void scanIdCard(f); }} /></label>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <InPageCamera onCapture={(dataUrl) => void processIdScan(dataUrl)} />
+                  <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm font-bold"><ScanLine className="size-4" />Gallery se chunein<input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void scanIdCard(f); }} /></label>
+                </div>
                 {idScanState === "checking" && <p className="mt-2 text-sm text-slate-500">ID scan kar raha hai...</p>}
                 {idScanState === "unavailable" && <p className="mt-2 text-sm text-slate-500">ID scan available nahi — details manually bharein.</p>}
                 {hasId && <>
@@ -409,7 +503,13 @@ export function PilotWorkspace() {
               <Button type="button" variant="outline" onClick={() => setItems([...items, newItem()])}>Add item</Button>
             </>}
             {step === 4 && <>
-              <label className={label}><span className="flex items-center gap-2"><Camera className="size-4" />Item photo / Saman ki photo</span><input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={(e) => { const f = e.target.files?.[0]; if (f) void detectPhoto(f); }} /></label>
+              <div className="grid gap-2">
+                <p className="flex items-center gap-2 text-sm font-semibold text-slate-700"><Camera className="size-4" />Item photo / Saman ki photo</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <InPageCamera onCapture={(dataUrl) => void processItemPhoto(dataUrl, "camera-photo.jpg")} />
+                  <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm font-bold">Gallery se chunein<input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void detectPhoto(f); }} /></label>
+                </div>
+              </div>
               {stepPhotoPreview && <img src={stepPhotoPreview} alt="Item photo preview" className="max-h-64 w-full rounded-xl object-contain" />}
               {stepPhoto && <button type="button" className="text-sm text-red-700" onClick={() => { setStepPhoto(""); setStepPhotoPreview(""); setAiSuggestions([]); setAiState("idle"); }}>Remove photo</button>}
               {aiState === "checking" && <p className="text-sm text-slate-500">AI photo check kar raha hai...</p>}
@@ -457,7 +557,10 @@ export function PilotWorkspace() {
                 <div className="rounded-xl border border-slate-200 p-3">
                   <p className="font-bold">ID card se verify karein</p>
                   <p className="mt-1 text-sm text-slate-500">{(selected.idType || selected.idMasked || selected.idHolderName) ? <>Visitor wahi {selected.idType ? ID_TYPE_LABELS[selected.idType] : "ID card"}{selected.idMasked ? ` (${selected.idMasked})` : ""} dikhaye — scan karke match hoga, tabhi return hoga. Card ki photo save nahi hoti.</> : "Visitor koi bhi ID card dikhaye (Aadhaar, PAN, admit card, I-card) — scan karke naam match hoga, tabhi return hoga. Card ki photo save nahi hoti."}</p>
-                  <label className="mt-2 inline-flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm font-bold"><ScanLine className="size-4" />ID card scan karein<input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" className="hidden" disabled={idVerifyState === "checking"} onChange={(e) => { const f = e.target.files?.[0]; if (f) void verifyIdCard(f); }} /></label>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <InPageCamera disabled={idVerifyState === "checking"} onCapture={(dataUrl) => void processIdVerify(dataUrl)} />
+                    <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm font-bold"><ScanLine className="size-4" />Gallery se chunein<input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" disabled={idVerifyState === "checking"} onChange={(e) => { const f = e.target.files?.[0]; if (f) void verifyIdCard(f); }} /></label>
+                  </div>
                   {idVerifyState === "checking" && <p className="mt-2 text-sm text-slate-500">ID verify kar raha hai...</p>}
                   {idVerifyResult && <p className={`mt-2 rounded-xl p-3 text-sm font-bold ${idVerifyResult.matched ? "bg-emerald-50 text-emerald-900" : "bg-red-50 text-red-900"}`}>{idVerifyResult.matched ? `✓ ID match hua — ${idVerifyResult.reason === "hash" ? "Number match hua" : idVerifyResult.reason === "name-masked" ? "Naam + aakhri 4 digit match hue" : "Naam match hua (ID dekha gaya)"}${idVerifyResult.matchedName ? ` (${idVerifyResult.matchedName})` : ""}` : "Yeh card is saman se match nahi hua — sahi ID dobara scan karein ya manager ko bulayein"}</p>}
                 </div>
