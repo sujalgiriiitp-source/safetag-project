@@ -43,8 +43,9 @@ export function PilotWorkspace() {
   const [search, setSearch] = useState(""); const [filter, setFilter] = useState(""); const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<RecordView | null>(null);
   const [receipt, setReceipt] = useState<{ receiptPath: string; collectionCode: string } | null>(null);
+  const [emailStatus, setEmailStatus] = useState<{ sentTo: string[]; failed: string[] } | null>(null);
   const [requestKey, setRequestKey] = useState(() => crypto.randomUUID()); const [returnKey, setReturnKey] = useState(() => crypto.randomUUID());
-  const [form, setForm] = useState({ visitorName: "", visitorPhone: "", guardianPhone: "", guardianEmail: "", visitorConsent: false, guardianConsent: false });
+  const [form, setForm] = useState({ visitorName: "", visitorPhone: "", visitorEmail: "", guardianPhone: "", guardianEmail: "", visitorConsent: false, guardianConsent: false });
   const [items, setItems] = useState<CustodyItem[]>([newItem()]);
   const [photoAsset, setPhotoAsset] = useState(""); const [location, setLocation] = useState("");
   const [step, setStep] = useState(1);
@@ -95,8 +96,9 @@ export function PilotWorkspace() {
     // Enter key on an early step moves forward instead of registering.
     if (step !== 5) { setStep((s) => Math.min(5, s + 1)); return; }
     await run(async () => {
-      const result = await send<{ record: RecordView; receiptPath: string; collectionCode: string; replayed?: boolean }>("/api/pilot/deposits", { ...form, items, requestKey });
+      const result = await send<{ record: RecordView; receiptPath: string; collectionCode: string; replayed?: boolean; email?: { sentTo: string[]; failed: string[] } }>("/api/pilot/deposits", { ...form, items, requestKey });
       setSelected(result.record); setReceipt(result); setPhotoAsset(""); setLocation(""); setVerified(false);
+      setEmailStatus(result.email ?? null);
       if (!result.replayed && stepPhoto) {
         try {
           const saved = await send<{ assetId: string }>("/api/pilot/assets", { custodyId: result.record.id, imageBase64: stepPhoto });
@@ -127,7 +129,7 @@ export function PilotWorkspace() {
     } catch { setAiState("unavailable"); setAiSuggestions([]); }
   }
   async function selectRecord(record: RecordView) {
-    setSelected(record); setReceipt(null); setPhotoAsset(record.photoPath?.split("/").pop() || "");
+    setSelected(record); setReceipt(null); setEmailStatus(null); setPhotoAsset(record.photoPath?.split("/").pop() || "");
     setCollectionCode(""); setVerified(false); setReturnKey(crypto.randomUUID());
     const res = await readApiJson<{ receiptPath: string }>(await fetch(`/api/pilot/deposits/${record.id}`), "Receipt unavailable");
     setReceipt({ receiptPath: res.receiptPath, collectionCode: "" });
@@ -145,7 +147,9 @@ export function PilotWorkspace() {
   const card = "rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6";
   const manager = data?.actor.role === "admin";
   const step1Ok = form.visitorName.trim().length >= 2 && form.visitorPhone.trim().length >= 10;
-  const emailOk = !form.guardianEmail || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.guardianEmail);
+  const emailOk = (value: string) => !value || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+  const visitorEmailOk = emailOk(form.visitorEmail);
+  const guardianEmailOk = emailOk(form.guardianEmail);
   const step3Ok = items.length >= 1 && items.every((i) => i.name.trim() && i.condition.trim());
   const locationsReady = Boolean(data?.operations?.locations.length);
   const acceptedItems = data?.operations?.acceptedItems || [];
@@ -164,6 +168,7 @@ export function PilotWorkspace() {
         {data?.actor.actingAsVenue && <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm font-semibold text-amber-900"><span>You are working here as the platform admin, acting as operator for {data.venue.name}. Everything you do is recorded under the admin account.</span><Button variant="outline" onClick={async () => { await fetch("/api/pilot/platform/act-as", { method: "DELETE" }); router.replace("/pilot/platform"); router.refresh(); }}>Back to admin</Button></div>}
         {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-red-900"><p>{error}</p>{/not approved yet|was (suspended|rejected)|revoked|no longer exists/i.test(error) && <p className="mt-2 text-sm">Your login worked — this is about your venue, not your code. If your venue was just registered, wait for the SafeTag admin to approve it. If you think you are attached to the wrong venue, write to <a className="font-bold underline" href="mailto:teamsafetag@gmail.com">teamsafetag@gmail.com</a> with your login email and venue name.</p>}<button className="ml-3 mt-2 underline" onClick={() => run(load)}>Retry</button></div>}
         {notice && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-900">{notice}</p>}
+        {emailStatus && selected && (emailStatus.sentTo.length > 0 || emailStatus.failed.length > 0) && <p role="status" className={`rounded-xl border p-4 ${emailStatus.failed.length === 0 ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "border-amber-200 bg-amber-50 text-amber-900"}`}>{emailStatus.sentTo.length > 0 && <>Deposit email bhej diya gaya: {emailStatus.sentTo.join(", ")}.</>}{emailStatus.failed.length > 0 && <> Email nahi bheja ja saka: {emailStatus.failed.join(", ")} — receipt / WhatsApp se details dein.</>}</p>}
         {data && <><section className="grid grid-cols-2 gap-3 lg:grid-cols-4">{["REGISTERED", "STORED", "RETURNED", "CANCELLED"].map((state) => <div key={state} className={`${card} border-l-4 ${state === "STORED" ? "border-l-blue-700" : state === "RETURNED" ? "border-l-emerald-500" : "border-l-slate-300"}`}><p className="text-3xl font-bold">{data.stats.find((entry) => entry._id === state)?.count || 0}</p><p className="text-xs font-bold tracking-wide text-slate-500">{state}</p></div>)}</section>
           <details className={card}><summary className="cursor-pointer font-bold">Integration and shift status</summary><div className="mt-3 grid gap-2 text-sm sm:grid-cols-2">{Object.entries(data.integrations).map(([key, value]) => <p key={key}>{key}: {String(value)}</p>)}<p>Storage: {data.occupied.length} / {data.operations?.locations.length || 0} locations used</p><p>Open incidents: {data.records.filter((r) => r.incident).length} on this page</p><p>At shift change: count occupied bins, reconcile cash, and sign the physical handover register.</p></div></details>
         </>}
@@ -174,14 +179,16 @@ export function PilotWorkspace() {
             {step === 1 && <>
               <label className={label}>Visitor name / Naam<Input required value={form.visitorName} onChange={(e) => setForm({ ...form, visitorName: e.target.value })} /></label>
               <label className={label}>Visitor phone / Mobile<Input required type="tel" autoComplete="tel" value={form.visitorPhone} onChange={(e) => setForm({ ...form, visitorPhone: e.target.value })} /></label>
+              <label className={label}>Visitor email (optional)<Input type="email" autoComplete="email" placeholder="visitor@example.com" value={form.visitorEmail} onChange={(e) => setForm({ ...form, visitorEmail: e.target.value })} /></label>
+              {!visitorEmailOk && <p className="text-sm text-red-700">Sahi email likhein, jaise visitor@example.com</p>}
               <label className="flex gap-2 text-sm"><input type="checkbox" checked={form.visitorConsent} onChange={(e) => setForm({ ...form, visitorConsent: e.target.checked })} />Visitor opted in to transactional WhatsApp updates; STOP opts out.</label>
             </>}
             {step === 2 && <>
               <label className={label}>Guardian email (optional)<Input type="email" autoComplete="email" placeholder="parents@example.com" value={form.guardianEmail} onChange={(e) => setForm({ ...form, guardianEmail: e.target.value })} /></label>
-              {!emailOk && <p className="text-sm text-red-700">Sahi email likhein, jaise parents@example.com</p>}
+              {!guardianEmailOk && <p className="text-sm text-red-700">Sahi email likhein, jaise parents@example.com</p>}
               <label className={label}>Guardian phone (optional)<Input type="tel" value={form.guardianPhone} onChange={(e) => setForm({ ...form, guardianPhone: e.target.value })} /></label>
               <label className="flex gap-2 text-sm"><input type="checkbox" checked={form.guardianConsent} onChange={(e) => setForm({ ...form, guardianConsent: e.target.checked })} />Guardian has explicitly opted in. Contact is optional.</label>
-              <p className="text-sm text-slate-500">Guardian email record mein save hoga; message abhi WhatsApp par jaata hai.</p>
+              <p className="text-sm text-slate-500">Guardian email par deposit ki jaankari email se jayegi; WhatsApp message bhi jaata hai.</p>
             </>}
             {step === 3 && <>
               <fieldset className="space-y-3"><legend className="mb-2 font-bold">Kya saman jama karna hai? / Select items</legend>{items.map((item, index) => <div key={index} className="grid gap-2 rounded-xl border border-slate-200 p-3 sm:grid-cols-[1fr_5rem]">
@@ -208,16 +215,16 @@ export function PilotWorkspace() {
               {!stepPhoto && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Photo abhi nahi liya — aage badh sakte hain, lekin store karte time photo chahiye hoga.</p>}
             </>}
             {step === 5 && <>
-              <div className="rounded-2xl bg-[#075E54] p-4 text-sm text-white"><p className="font-bold">Parents ko yeh message jaayega:</p><p className="mt-3">Namaste! Aapke ward {form.visitorName || "[NAME]"} ka saman physical acceptance ke baad {data?.venue.name || "[VENUE]"} par jama hoga.</p><p className="mt-2">Items: {items.map((i) => `${i.quantity} × ${i.name}`).join(", ")}<br />Token: Will be generated</p>{form.guardianEmail && <p className="mt-2">Guardian email: {form.guardianEmail}</p>}<p className="mt-2 text-right">✓✓ Preview only</p></div>
-              {form.guardianEmail && <p className="text-sm text-slate-500">Guardian email record mein save hoga; message abhi WhatsApp par jaata hai.</p>}
+              <div className="rounded-2xl bg-[#075E54] p-4 text-sm text-white"><p className="font-bold">Parents ko yeh message jaayega (WhatsApp + email):</p><p className="mt-3">Namaste! Aapke ward {form.visitorName || "[NAME]"} ka saman physical acceptance ke baad {data?.venue.name || "[VENUE]"} par jama hoga.</p><p className="mt-2">Items: {items.map((i) => `${i.quantity} × ${i.name}`).join(", ")}<br />Token: Will be generated</p>{form.visitorEmail && <p className="mt-2">Visitor email: {form.visitorEmail}</p>}{form.guardianEmail && <p className="mt-2">Guardian email: {form.guardianEmail}</p>}<p className="mt-2 text-right">✓✓ Preview only</p></div>
+              {(form.visitorEmail || form.guardianEmail) && <p className="text-sm text-slate-500">Deposit ki jaankari email se bhi jayegi — venue, items, jama karne ka time aur token number email mein hoga; WhatsApp message bhi jaata hai.</p>}
               {!locationsReady && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Locations set nahi hain. Manager Venue settings mein jaakar racks add karein — tabhi Register chalega.</p>}
               <Button type="submit" className="w-full" disabled={busy || !online || !requestKey || !locationsReady}>{busy ? "Saving..." : "Register / Details save karein"}</Button>
             </>}
             <div className="flex gap-2">
               {step > 1 && <Button type="button" variant="outline" onClick={() => setStep(step - 1)}>Back</Button>}
-              {step < 5 && <Button type="button" className="flex-1" disabled={step === 1 ? !step1Ok : step === 2 ? !emailOk : step === 3 ? !step3Ok : false} onClick={() => setStep(step + 1)}>Next</Button>}
+              {step < 5 && <Button type="button" className="flex-1" disabled={step === 1 ? !step1Ok || !visitorEmailOk : step === 2 ? !guardianEmailOk : step === 3 ? !step3Ok : false} onClick={() => setStep(step + 1)}>Next</Button>}
             </div>
-            {selected && <button type="button" className="text-sm text-blue-800 underline" onClick={() => { if (!window.confirm("Start a different visitor? Retry the same request after a network error instead.")) return; setRequestKey(crypto.randomUUID()); setForm({ visitorName: "", visitorPhone: "", guardianPhone: "", guardianEmail: "", visitorConsent: false, guardianConsent: false }); setItems([newItem()]); setSelected(null); setReceipt(null); setStep(1); setStepPhoto(""); setStepPhotoPreview(""); setAiSuggestions([]); setAiState("idle"); setPhotoAsset(""); setLocation(""); }}>Start another visitor</button>}
+            {selected && <button type="button" className="text-sm text-blue-800 underline" onClick={() => { if (!window.confirm("Start a different visitor? Retry the same request after a network error instead.")) return; setRequestKey(crypto.randomUUID()); setForm({ visitorName: "", visitorPhone: "", visitorEmail: "", guardianPhone: "", guardianEmail: "", visitorConsent: false, guardianConsent: false }); setItems([newItem()]); setSelected(null); setReceipt(null); setEmailStatus(null); setStep(1); setStepPhoto(""); setStepPhotoPreview(""); setAiSuggestions([]); setAiState("idle"); setPhotoAsset(""); setLocation(""); }}>Start another visitor</button>}
           </form>
 
           <section className={`${card} space-y-4`}><h2 className="text-xl font-bold">Storage and verified return</h2>
