@@ -94,18 +94,41 @@ export function PilotWorkspace() {
   async function checkin(event: FormEvent) {
     event.preventDefault();
     // Enter key on an early step moves forward instead of registering.
-    if (step !== 5) { setStep((s) => Math.min(5, s + 1)); return; }
+    if (step !== 5) {
+      // Same gate as the Next button: Step 4 needs the one photo before moving on.
+      if (step === 4 && !stepPhoto) { setError("Saman ki photo lena zaroori hai — ek baar photo lein, yehi photo check-in, store aur receipt sab ke liye use hogi."); return; }
+      setStep((s) => Math.min(5, s + 1)); return;
+    }
     await run(async () => {
       const result = await send<{ record: RecordView; receiptPath: string; collectionCode: string; replayed?: boolean; email?: { sentTo: string[]; failed: string[] } }>("/api/pilot/deposits", { ...form, items, requestKey });
       setSelected(result.record); setReceipt(result); setPhotoAsset(""); setLocation(""); setVerified(false);
       setEmailStatus(result.email ?? null);
       if (!result.replayed && stepPhoto) {
-        try {
-          const saved = await send<{ assetId: string }>("/api/pilot/assets", { custodyId: result.record.id, imageBase64: stepPhoto });
-          setPhotoAsset(saved.assetId);
+        // One photo for the whole flow: upload Step 4's photo now, retry once on failure.
+        let savedAssetId = "";
+        for (let attempt = 0; attempt < 2 && !savedAssetId; attempt++) {
+          try {
+            const saved = await send<{ assetId: string }>("/api/pilot/assets", { custodyId: result.record.id, imageBase64: stepPhoto });
+            savedAssetId = saved.assetId;
+          } catch { /* retry once, then fall through to the store-panel retry */ }
+        }
+        if (savedAssetId) {
+          setPhotoAsset(savedAssetId);
           setNotice("REGISTERED only. Photo saved. Pick a location and tap Approve & store after physically placing the items.");
-        } catch { setNotice("REGISTERED only. Photo upload nahi hua — store karte time dobara photo lein, phir Approve & store dabayein."); }
-      } else setNotice("REGISTERED only. Take photo, inspect items and confirm physical storage before issuing the custody slip.");
+        } else {
+          // Keep stepPhoto in state: the store panel re-sends this same photo, no new capture needed.
+          setNotice("REGISTERED only. Photo abhi server par save nahi hui — store panel se 'Photo dobara bhejein' dabayein.");
+        }
+      } else setNotice("REGISTERED only. Step 4 wali photo store ke liye use hogi — location chunein aur Approve & store dabayein.");
+    });
+  }
+  /** Re-send the Step 4 photo to the server — same photo, no new capture. */
+  async function retryStepPhoto() {
+    if (!selected || !stepPhoto) return;
+    await run(async () => {
+      const saved = await send<{ assetId: string }>("/api/pilot/assets", { custodyId: selected.id, imageBase64: stepPhoto });
+      setPhotoAsset(saved.assetId);
+      setNotice("Private photo saved. Inspect actual items before acceptance.");
     });
   }
   async function upload(file?: File) {
@@ -130,6 +153,9 @@ export function PilotWorkspace() {
   }
   async function selectRecord(record: RecordView) {
     setSelected(record); setReceipt(null); setEmailStatus(null); setPhotoAsset(record.photoPath?.split("/").pop() || "");
+    // stepPhoto belongs to the in-progress check-in, not to the record picked here —
+    // clear it so the store panel never re-sends the wrong visitor's photo.
+    setStepPhoto(""); setStepPhotoPreview(""); setAiSuggestions([]); setAiState("idle");
     setCollectionCode(""); setVerified(false); setReturnKey(crypto.randomUUID());
     const res = await readApiJson<{ receiptPath: string }>(await fetch(`/api/pilot/deposits/${record.id}`), "Receipt unavailable");
     setReceipt({ receiptPath: res.receiptPath, collectionCode: "" });
@@ -140,6 +166,9 @@ export function PilotWorkspace() {
     run(async () => {
       const found = await readApiJson<{ record: RecordView; receiptPath: string }>(await fetch(`/api/pilot/deposits/${match[1]}`), "Deposit not found for this venue");
       setSelected(found.record); setReceipt({ receiptPath: found.receiptPath, collectionCode: "" }); setCollectionCode(match[2]); setVerified(false); setReturnKey(crypto.randomUUID());
+      setPhotoAsset(found.record.photoPath?.split("/").pop() || "");
+      // stepPhoto belongs to the in-progress check-in, not to the scanned record.
+      setStepPhoto(""); setStepPhotoPreview(""); setAiSuggestions([]); setAiState("idle");
     });
     setScanning(false);
   }
@@ -212,7 +241,7 @@ export function PilotWorkspace() {
               {aiState === "done" && aiSuggestions.length === 0 && <p className="text-sm text-slate-500">AI ko photo mein koi item nahi mila. Items khud check karein.</p>}
               {aiState === "unavailable" && <p className="text-sm text-slate-500">AI unavailable. Select items manually / Items manually chunein.</p>}
               <p className="text-sm text-slate-500">Suggestions only. Operator must inspect and confirm actual items.</p>
-              {!stepPhoto && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Photo abhi nahi liya — aage badh sakte hain, lekin store karte time photo chahiye hoga.</p>}
+              {!stepPhoto && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Saman ki photo lena zaroori hai — ek baar photo lein, yehi photo check-in, store aur receipt sab ke liye use hogi.</p>}
             </>}
             {step === 5 && <>
               <div className="rounded-2xl bg-[#075E54] p-4 text-sm text-white"><p className="font-bold">Parents ko yeh message jaayega (WhatsApp + email):</p><p className="mt-3">Namaste! Aapke ward {form.visitorName || "[NAME]"} ka saman physical acceptance ke baad {data?.venue.name || "[VENUE]"} par jama hoga.</p><p className="mt-2">Items: {items.map((i) => `${i.quantity} × ${i.name}`).join(", ")}<br />Token: Will be generated</p>{form.visitorEmail && <p className="mt-2">Visitor email: {form.visitorEmail}</p>}{form.guardianEmail && <p className="mt-2">Guardian email: {form.guardianEmail}</p>}<p className="mt-2 text-right">✓✓ Preview only</p></div>
@@ -222,7 +251,7 @@ export function PilotWorkspace() {
             </>}
             <div className="flex gap-2">
               {step > 1 && <Button type="button" variant="outline" onClick={() => setStep(step - 1)}>Back</Button>}
-              {step < 5 && <Button type="button" className="flex-1" disabled={step === 1 ? !step1Ok || !visitorEmailOk : step === 2 ? !guardianEmailOk : step === 3 ? !step3Ok : false} onClick={() => setStep(step + 1)}>Next</Button>}
+              {step < 5 && <Button type="button" className="flex-1" disabled={step === 1 ? !step1Ok || !visitorEmailOk : step === 2 ? !guardianEmailOk : step === 3 ? !step3Ok : step === 4 ? !stepPhoto : false} onClick={() => setStep(step + 1)}>Next</Button>}
             </div>
             {selected && <button type="button" className="text-sm text-blue-800 underline" onClick={() => { if (!window.confirm("Start a different visitor? Retry the same request after a network error instead.")) return; setRequestKey(crypto.randomUUID()); setForm({ visitorName: "", visitorPhone: "", visitorEmail: "", guardianPhone: "", guardianEmail: "", visitorConsent: false, guardianConsent: false }); setItems([newItem()]); setSelected(null); setReceipt(null); setEmailStatus(null); setStep(1); setStepPhoto(""); setStepPhotoPreview(""); setAiSuggestions([]); setAiState("idle"); setPhotoAsset(""); setLocation(""); }}>Start another visitor</button>}
           </form>
@@ -235,12 +264,11 @@ export function PilotWorkspace() {
               <ul className="space-y-2 text-sm">{selected.items.map((item, index) => <li key={index}>{item.quantity} × {item.name} · {item.condition}{item.notes && ` · ${item.notes}`}</li>)}</ul>
               {selected.photoPath && <Image unoptimized width={640} height={480} src={selected.photoPath} alt="Private operator photo of deposited items" className="max-h-64 w-full rounded-xl object-contain" />}
               {selected.state === "REGISTERED" && <>
-                {!photoAsset && <label className={label}><span className="flex items-center gap-2"><Camera className="size-4" />Capture item photo (required)</span><input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={(e) => upload(e.target.files?.[0])} /></label>}
-                {photoAsset && <p className="text-sm text-emerald-700">Private photo saved</p>}
+                {photoAsset ? <p className="text-sm text-emerald-700">Private photo saved ✓ (Step 4 wali photo)</p> : stepPhoto ? <div className="grid gap-2"><p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">Photo abhi server par save nahi hui — Step 4 wali photo dobara bhejein.</p><Button type="button" variant="outline" disabled={busy} onClick={() => void retryStepPhoto()}>Photo dobara bhejein / Retry photo upload</Button></div> : <label className={label}><span className="flex items-center gap-2"><Camera className="size-4" />Item photo — is record ki ek hi photo</span><input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={(e) => upload(e.target.files?.[0])} /></label>}
                 <label className={label}>Physical rack / bin<select value={location} onChange={(e) => setLocation(e.target.value)} className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-base"><option value="">Choose free location</option>{data?.operations?.locations.filter((v) => !data.occupied.includes(v)).map((v) => <option key={v}>{v}</option>)}</select></label>
                 <p className="text-sm text-slate-500">Tap karne ka matlab: aapne saman check kiya, photo li, aur physically selected location par rakh diya. AI sirf suggest karta hai — final check aapka hai.</p>
-                <Button className="w-full" disabled={busy || !photoAsset || !location} onClick={() => run(() => action({ action: "store", photoAsset, location, physicalAcceptance: true, itemsVerified: true }))}>Approve & store / Saman jama hua</Button>
-                {!photoAsset && <p className="text-sm text-amber-800">Photo chahiye — upar se photo lein, ya check-in ke Step 4 wali photo use hogi.</p>}
+                <Button className="w-full" disabled={busy || !location} onClick={() => run(() => action({ action: "store", photoAsset, location, physicalAcceptance: true, itemsVerified: true }))}>Approve & store / Saman jama hua</Button>
+                {!photoAsset && <p className="text-sm text-amber-800">{stepPhoto ? "Photo pending — Step 4 wali photo hi store ke liye use hogi. Approve & store photo ke bina bhi chalega." : "Is record ki photo abhi nahi hai — upar se ek photo lein. Approve & store photo ke bina bhi chalega."}</p>}
               </>}
               {selected.state === "STORED" && <>
                 {selected.paymentState === "pending" && <Button variant="outline" disabled={busy} onClick={() => { if (window.confirm(`Confirm ${money(selected.amountPaise)} cash physically received?`)) run(() => action({ action: "payment", state: "paid", method: "cash", reference: selected.receiptNumber, reason: "Cash physically counted at counter" })); }}>Record cash received / Cash mila</Button>}
