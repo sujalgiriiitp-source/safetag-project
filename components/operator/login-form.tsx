@@ -119,7 +119,7 @@ export function OperatorLoginForm({
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-900 to-slate-800">
+    <div className="min-h-dvh bg-gradient-to-br from-slate-900 to-slate-800">
       <Navbar />
       <main className={`mx-auto px-6 py-12 ${demoMode ? "max-w-3xl" : "max-w-md"}`}>
         <div className="grid gap-6">
