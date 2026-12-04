@@ -98,7 +98,8 @@ export default async function SuperAdminPage() {
             <CardTitle>Growth chart</CardTitle>
           </CardHeader>
           <CardContent>
-            <div className="grid grid-cols-7 gap-3">
+            <div className="overflow-x-auto">
+              <div className="grid min-w-[520px] grid-cols-7 gap-3">
               {growth.map((point) => (
                 <div key={point.label} className="grid gap-2 text-center">
                   <div className="flex h-28 items-end rounded-xl bg-slate-50 p-2">
@@ -111,6 +112,7 @@ export default async function SuperAdminPage() {
                   <p className="text-xs font-bold text-slate-800">{point.value}</p>
                 </div>
               ))}
+              </div>
             </div>
           </CardContent>
         </Card>
