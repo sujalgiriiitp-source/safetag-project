@@ -20,6 +20,7 @@ export const itemSchema = z.object({
 export const checkinSchema = z.object({
   requestKey: keySchema, visitorName: z.string().trim().min(2).max(100), visitorPhone: phone,
   guardianPhone: z.union([z.literal(""), phone]).default(""),
+  guardianEmail: z.union([z.literal(""), z.string().trim().toLowerCase().email().max(254)]).default(""),
   visitorConsent: z.boolean().default(false), guardianConsent: z.boolean().default(false),
   items: z.array(itemSchema).min(1).max(20)
 }).strict();
@@ -79,6 +80,7 @@ export function custodyView(record: Custody) {
     id: record._id, venueId: record.venueId, receiptNumber: record.receiptNumber,
     visitorName: record.visitorName, visitorPhone: `${record.visitorPhone.slice(0, 3)}******${record.visitorPhone.slice(-2)}`,
     guardianPhone: record.guardianPhone ? `${record.guardianPhone.slice(0, 3)}******${record.guardianPhone.slice(-2)}` : "",
+    guardianEmail: record.guardianEmail ? (() => { const [local, domain] = record.guardianEmail.split("@"); return `${(local || "").slice(0, 2)}***@${domain || ""}`; })() : "",
     items: record.items, state: record.state, location: record.location, createdAt: record.createdAt,
     storedAt: record.storedAt, returnedAt: record.returnedAt, amountPaise: record.amountPaise,
     paymentState: record.paymentState, paymentMethod: record.paymentMethod, pricingTerms: record.pricingTerms,
