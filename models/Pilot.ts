@@ -28,7 +28,8 @@ custodySchema.index({ "outbox.state": 1, "outbox.nextAttemptAt": 1 });
 const operationsSchema = new Schema<VenueOperations>({
   venueId: { type: String, unique: true }, review: { type: String, default: "pending" },
   hours: String, locations: [String], acceptedItems: [String], prohibitedItems: [String],
-  feePaise: Number, pricingTerms: String, retentionDays: { type: Number, default: 30 }
+  feePaise: Number, pricingTerms: String, retentionDays: { type: Number, default: 30 },
+  nearbyCentres: [String], travelNote: String
 });
 const sessionSchema = new Schema({
   _id: String, operatorId: String, venueId: String, role: String, phone: String, email: String, name: String,
