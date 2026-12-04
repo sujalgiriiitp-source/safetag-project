@@ -35,4 +35,5 @@ export interface VenueOperations {
   venueId: string; review: "pending" | "approved" | "rejected" | "suspended";
   hours: string; locations: string[]; acceptedItems: string[]; prohibitedItems: string[];
   feePaise: number; pricingTerms: string; retentionDays: number;
+  nearbyCentres: string[]; travelNote: string;
 }
