@@ -10,7 +10,7 @@ export interface NotificationJob {
 export interface Custody {
   _id: string; venueId: string; receiptNumber: string; requestKey: string; requestHash: string;
   nonce: string; receiptHash: string; collectionHash: string; collectionVersion: number;
-  visitorName: string; visitorPhone: string; guardianPhone: string; guardianEmail: string;
+  visitorName: string; visitorPhone: string; visitorEmail: string; guardianPhone: string; guardianEmail: string;
   visitorConsent: boolean; guardianConsent: boolean; consentAt: Date;
   items: CustodyItem[]; state: CustodyState; location?: string;
   photoAsset?: string; createdAt: Date; storedAt?: Date; returnedAt?: Date;
