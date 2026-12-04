@@ -9,6 +9,8 @@ import { hash } from "@/lib/pilot/security";
 
 const COOKIE_NAME = "safetag-session";
 const MAX_AGE = 8 * 60 * 60;
+/** Long-lived "remember this device" session, platform admin only (30 days). */
+export const REMEMBER_ME_MAX_AGE = 30 * 24 * 60 * 60;
 declare global { var safeTagPilotDemoSessions: Map<string, { session: AuthSession; expiresAt: number }> | undefined }
 const demos = () => (global.safeTagPilotDemoSessions ??= new Map());
 
@@ -19,16 +21,21 @@ export function isPlatformAdmin(session: AuthSession | null) {
   return phones.includes(session.phone) || (Boolean(session.email) && emails.includes(session.email as string));
 }
 
-/** Opaque, server-revocable session; the cookie never contains a role or phone. */
-export async function createSessionCookie(session: AuthSession) {
+/**
+ * Opaque, server-revocable session; the cookie never contains a role or phone.
+ * `maxAgeSeconds` may exceed the 8-hour default ONLY for a platform admin
+ * "remember this device" login; any other caller is clamped back to 8 hours.
+ */
+export async function createSessionCookie(session: AuthSession, maxAgeSeconds: number = MAX_AGE) {
+  const effectiveMaxAge = session.platformAdmin ? Math.min(Math.max(1, Math.floor(maxAgeSeconds)), REMEMBER_ME_MAX_AGE) : MAX_AGE;
   const raw = randomBytes(32).toString("base64url");
-  if (isDemoMode()) demos().set(hash(raw), { session, expiresAt: Date.now() + MAX_AGE * 1000 });
+  if (isDemoMode()) demos().set(hash(raw), { session, expiresAt: Date.now() + effectiveMaxAge * 1000 });
   else {
     await connectToDatabase();
-    await SessionModel.create({ _id: hash(raw), ...session, createdAt: new Date(), expiresAt: new Date(Date.now() + MAX_AGE * 1000) });
+    await SessionModel.create({ _id: hash(raw), ...session, createdAt: new Date(), expiresAt: new Date(Date.now() + effectiveMaxAge * 1000) });
   }
   (await cookies()).set(COOKIE_NAME, raw, {
-    httpOnly: true, sameSite: "strict", secure: process.env.NODE_ENV === "production", path: "/", maxAge: MAX_AGE
+    httpOnly: true, sameSite: "strict", secure: process.env.NODE_ENV === "production", path: "/", maxAge: effectiveMaxAge
   });
 }
 
