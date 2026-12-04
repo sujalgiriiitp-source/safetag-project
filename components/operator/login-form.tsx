@@ -200,7 +200,7 @@ export function OperatorLoginForm({
 
                 <a
                   href="#demo-login-form"
-                  className="mt-6 inline-flex min-h-12 w-full items-center justify-center rounded-lg bg-blue-700 px-6 py-3 text-center font-bold text-white shadow-lg transition hover:bg-blue-800 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 sm:w-auto"
+                  className="mt-6 inline-flex min-h-12 w-full items-center justify-center rounded-lg bg-[#002858] px-6 py-3 text-center font-bold text-white shadow-lg transition hover:bg-[#001f45] focus:outline-none focus:ring-2 focus:ring-[#002858] focus:ring-offset-2 sm:w-auto"
                 >
                   Start Demo
                 </a>
@@ -222,7 +222,7 @@ export function OperatorLoginForm({
               </section>
             </>
           ) : null}
-          <Card id={demoMode ? "demo-login-form" : undefined} className="overflow-hidden rounded-2xl border-0 bg-white shadow-2xl">
+          <Card id={demoMode ? "demo-login-form" : undefined} className="overflow-hidden rounded-2xl border-0 bg-white shadow-lg">
             <CardHeader>
               <div className="flex items-center gap-3">
                 <CardTitle className="text-2xl font-bold text-slate-800">Operator login</CardTitle>
@@ -313,17 +313,21 @@ export function OperatorLoginForm({
                   </div>
                   <Button
                     onClick={verifyCode}
-                    variant="outline"
                     disabled={!otpSent || verifying}
-                    className="w-full border-0 bg-slate-900 text-white hover:bg-slate-800 hover:text-white"
+                    className="w-full"
                   >
                     {verifying ? <Spinner /> : null}
                     Verify and continue
                   </Button>
-                  <label className="grid gap-2 text-sm font-medium">Platform admin authenticator code (platform admins only)<Input value={totpCode} onChange={(event) => setTotpCode(event.target.value)} autoComplete="one-time-code" inputMode="numeric" maxLength={6} /></label>
-                  <label className="flex cursor-pointer items-start gap-2 text-sm font-medium"><input type="checkbox" className="mt-0.5 size-4 accent-slate-900" checked={rememberMe} onChange={(event) => setRememberMe(event.target.checked)} /><span>Remember this device for 30 days (platform admin only — the first login still needs the email code + authenticator code)</span></label>
+                  <details className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                    <summary className="cursor-pointer text-sm font-semibold text-slate-700">Platform admin / first login options</summary>
+                    <div className="mt-3 grid gap-4">
+                      <label className="grid gap-2 text-sm font-medium">Platform admin authenticator code (platform admins only)<Input value={totpCode} onChange={(event) => setTotpCode(event.target.value)} autoComplete="one-time-code" inputMode="numeric" maxLength={6} /></label>
+                      <label className="grid gap-2 text-sm font-medium">Staff invitation token (first login only)<Input value={inviteToken} onChange={(event) => setInviteToken(event.target.value)} autoComplete="off" /></label>
+                    </div>
+                  </details>
+                  <label className="flex cursor-pointer items-start gap-2 text-sm font-medium"><input type="checkbox" className="mt-0.5 size-4 accent-[#002858]" checked={rememberMe} onChange={(event) => setRememberMe(event.target.checked)} /><span>Remember this device for 30 days (platform admin only — the first login still needs the email code + authenticator code)</span></label>
                   {venueNotice ? (<div role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm font-medium text-amber-950"><p>{venueNotice}</p>{pendingRedirect ? <Button className="mt-3 w-full" onClick={() => { router.push(pendingRedirect); router.refresh(); }}>Continue to my counter</Button> : null}</div>) : null}
-                  <label className="grid gap-2 text-sm font-medium">Staff invitation token (first login only)<Input value={inviteToken} onChange={(event) => setInviteToken(event.target.value)} autoComplete="off" /></label>
                 </>
               )}
             </CardContent>
