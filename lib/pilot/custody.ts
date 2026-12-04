@@ -10,9 +10,10 @@ import { VenueModel } from "@/models/Venue";
 import { OperatorModel } from "@/models/Operator";
 import { AssetModel } from "@/models/PilotAsset";
 import { CounterModel } from "@/models/Counter";
-import { hash, idSchema, keySchema, phone, PilotError, token } from "@/lib/pilot/security";
+import { hash, idSchema, keySchema, phone, PilotError, safeEqual, token } from "@/lib/pilot/security";
 import { getOtpProvider } from "@/lib/otp-provider";
 import { sendDepositConfirmationEmails, sendReturnConfirmationEmails } from "@/lib/pilot/deposit-email";
+import { scanIdCardFromImage } from "@/lib/vision";
 
 export const itemSchema = z.object({
   name: z.string().trim().min(1).max(80), quantity: z.number().int().min(1).max(20),
@@ -24,8 +25,21 @@ export const checkinSchema = z.object({
   guardianPhone: z.union([z.literal(""), phone]).default(""),
   guardianEmail: z.union([z.literal(""), z.string().trim().toLowerCase().email().max(254)]).default(""),
   visitorConsent: z.boolean().default(false), guardianConsent: z.boolean().default(false),
+  // Optional ID proof for slip-free return. Only the masked number (last 4
+  // digits) and a SHA-256 hash of the normalised number are stored — never
+  // the full number, never the card photo. Any ID field requires consent.
+  idType: z.enum(["aadhaar", "pan", "admit", "icard", "other"]).optional(),
+  idHolderName: z.string().trim().max(100).default(""),
+  idMasked: z.string().trim().max(30).default(""),
+  idHash: z.union([z.literal(""), z.string().trim().regex(/^[a-f0-9]{64}$/)]).default(""),
+  idConsent: z.boolean().default(false),
   items: z.array(itemSchema).min(1).max(20)
-}).strict();
+}).strict().refine((value) => {
+  const hasId = Boolean(value.idType || value.idHolderName || value.idMasked || value.idHash);
+  if (hasId && !value.idConsent) return false;
+  if (value.idMasked && !value.idMasked.startsWith("XXXX")) return false;
+  return true;
+}, "ID use needs consent, and only the masked number (last 4 digits) may be stored");
 export const operationsSchema = z.object({
   hours: z.string().trim().min(1).max(100),
   locations: z.array(z.string().trim().min(1).max(60).transform((v) => v.toUpperCase())).min(1).max(500),
@@ -87,6 +101,9 @@ export function custodyView(record: Custody) {
     items: record.items, state: record.state, location: record.location, createdAt: record.createdAt,
     storedAt: record.storedAt, returnedAt: record.returnedAt, amountPaise: record.amountPaise,
     paymentState: record.paymentState, paymentMethod: record.paymentMethod, pricingTerms: record.pricingTerms,
+    // ID proof the counter may show: type, holder name and masked number only.
+    // idHash and the verify token hash never leave the server.
+    idType: record.idType, idHolderName: record.idHolderName, idMasked: record.idMasked,
     incident: record.incident, photoPath: record.photoAsset ? `/api/pilot/assets/${record.photoAsset}` : undefined,
     events: record.events, notifications: record.outbox.map(({ audience, event, state, attempts, errorCode }) => ({ audience, event, state, attempts, errorCode }))
   };
@@ -168,7 +185,15 @@ export async function storeCustody(actor: AuthSession, id: string, input: unknow
 }
 
 export async function returnCustody(actor: AuthSession, id: string, input: unknown) {
-  const body = z.object({ requestKey: keySchema, collectionCode: z.string().min(1).max(100), physicalHandover: z.literal(true), itemsVerified: z.literal(true) }).strict().parse(input);
+  // Either the collection coupon OR a fresh ID-verification token (issued by
+  // verify-id, single-use, 10 minutes) authorises the return. The payment,
+  // incident and physical-handover gates are identical on both paths.
+  const body = z.object({
+    requestKey: keySchema,
+    collectionCode: z.string().min(1).max(100).default(""),
+    idVerifyToken: z.string().min(1).max(100).default(""),
+    physicalHandover: z.literal(true), itemsVerified: z.literal(true)
+  }).strict().refine((value) => Boolean(value.collectionCode || value.idVerifyToken), "Coupon ya ID verification chahiye").parse(input);
   const record = await findCustody(actor, id);
   // A lost-response retry is a replay, not another successful handover.
   // No email resend on replay.
@@ -176,20 +201,79 @@ export async function returnCustody(actor: AuthSession, id: string, input: unkno
   if (record.state !== "STORED") throw new PilotError(409, "ALREADY_RETURNED_OR_NOT_STORED", "Already returned or not stored / Dobara return nahi ho sakta");
   if (record.incident) throw new PilotError(409, "INCIDENT", "Manager must resolve the open incident first");
   if (record.paymentState === "pending") throw new PilotError(409, "PAYMENT_PENDING", "Record payment or manager waiver before return");
+  const viaId = Boolean(body.idVerifyToken);
+  if (viaId) {
+    if (!record.idVerifyHash || !record.idVerifyExpiresAt || record.idVerifyExpiresAt.getTime() < Date.now() || !safeEqual(hash(body.idVerifyToken), record.idVerifyHash)) {
+      throw new PilotError(409, "ID_VERIFY", "ID verification expire ho gaya — dobara scan karein");
+    }
+  }
   const updated = await CustodyModel.findOneAndUpdate({
-    _id: record._id, venueId: actor.venueId, state: "STORED", collectionHash: hash(body.collectionCode), incident: "",
+    _id: record._id, venueId: actor.venueId, state: "STORED",
+    ...(viaId ? {} : { collectionHash: hash(body.collectionCode) }),
+    incident: "",
     paymentState: { $in: ["paid", "waived", "refunded"] }
   }, {
     $set: { state: "RETURNED", collectionHash: "", returnedBy: actor.operatorId, returnedAt: new Date(), returnRequestKey: body.requestKey },
-    $push: { events: { action: "RETURNED", actor: actor.operatorId, at: new Date(), reason: "Collection coupon and item/photo/condition comparison verified; physical handover confirmed" }, outbox: { $each: jobs(record, "returned") } }
+    $unset: { idVerifyHash: "", idVerifyExpiresAt: "" },
+    $push: { events: { action: "RETURNED", actor: actor.operatorId, at: new Date(), reason: viaId ? "ID card verified (name/number match); physical handover confirmed" : "Collection coupon and item/photo/condition comparison verified; physical handover confirmed" }, outbox: { $each: jobs(record, "returned") } }
   }, { new: true }).lean();
-  if (!updated) throw new PilotError(409, "COLLECTION", "Invalid, replaced or already-used collection code");
+  if (!updated) throw new PilotError(409, "COLLECTION", viaId ? "ID verification expire ho gaya — dobara scan karein" : "Invalid, replaced or already-used collection code");
   // Best-effort return email to the visitor and/or guardian addresses stored
   // on the record. A failed send never blocks or fails the return; the result
   // is returned so the counter can show honestly whether the email went out.
   const venue = await VenueModel.findById(actor.venueId);
   const email = await sendReturnConfirmationEmails(updated, venue?.name || "SafeTag venue");
   return { record: custodyView(updated), replayed: false, email };
+}
+
+/** Lowercase, trimmed, single-spaced, punctuation-free — for comparing OCR names with the stored holder name. */
+function normalizeName(value: string): string {
+  return value.toLowerCase().replace(/[^a-z\s]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+/** The visible tail of a masked number ("XXXX-XXXX-1234" → "1234", "XXXXX234F" → "234F"). */
+function visibleTail(masked: string): string {
+  return masked.replace(/^[X\- ]+/i, "").toUpperCase();
+}
+
+/**
+ * Verifies a return by ID card instead of the paper coupon. The operator
+ * scans the visitor's card; the server OCRs it and compares it with the
+ * identity stored at check-in. Match rule: the number hash is equal, OR the
+ * normalised holder name AND the last-4 are equal. On a match this issues a
+ * single-use, 10-minute verification token (hash stored on the record) that
+ * Mark Returned accepts in place of the collection code. The card photo is
+ * used for OCR only and is never stored. No raw numbers are ever returned.
+ */
+export async function verifyIdForReturn(actor: AuthSession, id: string, input: unknown) {
+  const body = z.object({ imageBase64: z.string().min(1).max(10_000_000) }).strict().parse(input);
+  const record = await findCustody(actor, id);
+  if (record.state !== "STORED") throw new PilotError(409, "STATE", "ID verification is available only while stored");
+  if (!record.idHash && !record.idHolderName) throw new PilotError(409, "NO_ID", "Is record par ID save nahi hai — coupon se return karein");
+  // Sanitise here (dynamic import: media.ts imports this module, so a static
+  // import would close a module cycle). The card image is OCRed and discarded.
+  const { sanitizePhoto } = await import("@/lib/pilot/media");
+  const bytes = await sanitizePhoto(Buffer.from(String(body.imageBase64).split(",")[1] || "", "base64"));
+  const scanned = await scanIdCardFromImage(`data:image/jpeg;base64,${bytes.toString("base64")}`);
+  if (scanned.source === "unavailable") throw new PilotError(503, "AI_UNAVAILABLE", "ID scan abhi available nahi — coupon se return karein");
+  const scannedName = normalizeName(scanned.name);
+  const storedName = normalizeName(record.idHolderName || "");
+  const hashMatch = Boolean(scanned.idHash && record.idHash && scanned.idHash.length === record.idHash.length && safeEqual(scanned.idHash, record.idHash));
+  const scannedTail = visibleTail(scanned.masked || "");
+  const storedTail = visibleTail(record.idMasked || "");
+  const nameAndLast4 = Boolean(scannedName && storedName && scannedName === storedName && scannedTail && storedTail && scannedTail === storedTail);
+  if (!scanned.name && !scanned.idHash && !scanned.masked) {
+    return { matched: false, reason: "unreadable", matchedName: "", masked: record.idMasked ?? "" };
+  }
+  if (!hashMatch && !nameAndLast4) {
+    return { matched: false, reason: "nomatch", matchedName: scanned.name || "", masked: record.idMasked ?? "" };
+  }
+  const reason = hashMatch ? "hash" : "name-and-last4";
+  const idVerifyToken = randomBytes(32).toString("base64url");
+  await CustodyModel.updateOne({ _id: record._id, venueId: actor.venueId }, {
+    $set: { idVerifyHash: hash(idVerifyToken), idVerifyExpiresAt: new Date(Date.now() + 10 * 60 * 1000) }
+  });
+  return { matched: true, reason, matchedName: scanned.name || "", masked: record.idMasked ?? "", idVerifyToken };
 }
 
 /**
