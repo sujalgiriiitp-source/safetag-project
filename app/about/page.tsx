@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import Image from "next/image";
 import Link from "next/link";
 import { Instagram, Linkedin, Mail, MessageCircle, QrCode, ShieldCheck, Sparkles } from "lucide-react";
 import { Footer } from "@/components/shared/footer";
@@ -107,13 +106,7 @@ export default function AboutPage() {
 
         <section className="mx-auto grid max-w-6xl gap-8 px-6 py-16 lg:grid-cols-[0.38fr_0.62fr]">
           <div className="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
-            <Image
-              src="/images/sujal-giri.jpg"
-              alt="Sujal Giri, founder of SafeTag"
-              width={64}
-              height={64}
-              className="size-16 rounded-2xl object-cover"
-            />
+            <div className="flex size-16 items-center justify-center rounded-2xl bg-[#002858] text-xl font-bold text-white">SG</div>
             <h2 className="mt-6 text-3xl font-bold text-slate-900">Sujal Giri</h2>
             <p className="mt-2 font-semibold text-[#002858]">Founder & Developer</p>
             <p className="mt-4 text-sm leading-6 text-slate-500">
