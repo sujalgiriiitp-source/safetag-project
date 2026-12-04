@@ -8,6 +8,7 @@ import Link from "next/link";
 import { Camera, Package, RefreshCw, ScanLine } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 import { readApiJson } from "@/lib/api";
+import { ocrIdCard } from "@/lib/id-ocr";
 import { Navbar } from "@/components/shared/navbar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -167,27 +168,33 @@ export function PilotWorkspace() {
       setAiState(detected.source === "google-vision" || detected.source === "demo-filename" ? "done" : "unavailable");
     } catch { setAiState("unavailable"); setAiSuggestions([]); }
   }
-  /** ID-card scan at check-in: OCR fills the name + ID fields; the operator reviews and corrects. The card photo is OCRed server-side and discarded. */
+  /** ID-card scan at check-in: on-device OCR (Tesseract.js) fills the name + ID fields; the operator reviews and corrects. The card photo is OCRed in the browser and never uploaded. */
   async function scanIdCard(file: File) {
     if (file.size > 5 * 1024 * 1024) { setError("Photo must be under 5 MB"); return; }
     const imageBase64 = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = reject; reader.readAsDataURL(file); });
     setIdScanState("checking"); setError("");
     try {
-      const result = await readApiJson<{ name?: string; idType?: string; masked?: string; idHash?: string; source?: string; warning?: string }>(await fetch("/api/ai/scan-id", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ imageBase64, fileName: file.name }) }), "ID scan nahi ho saka");
+      const result = await ocrIdCard(imageBase64);
       if (!result.name && !result.masked && !result.idHash) { setIdScanState("done"); setError("ID card saaf nahi padha — naam aur number manually bharein."); return; }
       setIdScan({ idType: (result.idType || "other") as IdType, idHolderName: result.name || "", idMasked: result.masked || "", idHash: result.idHash || "", idConsent: false });
       if (result.name) setForm((f) => ({ ...f, visitorName: result.name || f.visitorName }));
       setIdScanState("done");
     } catch { setIdScanState("unavailable"); setError("ID scan nahi ho saka — details manually bharein."); }
   }
-  /** ID-card verify at return: scans the visitor's card and matches it against the identity stored at check-in. On a match the operator confirms and Mark Returned is enabled without the coupon. */
+  /** ID-card verify at return: the card is OCRed on the device and only the number hash + name are sent to the server, which matches them against the identity stored at check-in. On a match the operator confirms and Mark Returned is enabled without the coupon. */
   async function verifyIdCard(file: File) {
     if (!selected) return;
     if (file.size > 5 * 1024 * 1024) { setError("Photo must be under 5 MB"); return; }
     const imageBase64 = await new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = reject; reader.readAsDataURL(file); });
     setIdVerifyState("checking"); setError("");
     try {
-      const result = await send<{ matched: boolean; reason: string; matchedName: string; masked?: string; idVerifyToken?: string }>(`/api/pilot/deposits/${selected.id}`, { action: "verify-id", imageBase64 });
+      const scanned = await ocrIdCard(imageBase64);
+      if (!scanned.name && !scanned.masked && !scanned.idHash) {
+        setIdVerifyResult({ matched: false, reason: "unreadable", matchedName: "" });
+        setIdVerifyState("done");
+        return;
+      }
+      const result = await send<{ matched: boolean; reason: string; matchedName: string; masked?: string; idVerifyToken?: string }>(`/api/pilot/deposits/${selected.id}`, { action: "verify-id", idHash: scanned.idHash, name: scanned.name, masked: scanned.masked });
       setIdVerifyResult({ matched: result.matched, reason: result.reason, matchedName: result.matchedName });
       if (result.matched && result.idVerifyToken) { setIdVerifyToken(result.idVerifyToken); setVerified(true); }
       setIdVerifyState("done");
@@ -341,7 +348,7 @@ export function PilotWorkspace() {
                   <p className="mt-1 text-sm text-slate-500">Visitor wahi {selected.idType ? ID_TYPE_LABELS[selected.idType] : "ID card"}{selected.idMasked ? ` (${selected.idMasked})` : ""} dikhaye — scan karke match hoga, tabhi coupon ke bina return hoga. Card ki photo save nahi hoti.</p>
                   <label className="mt-2 inline-flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm font-bold"><ScanLine className="size-4" />ID card scan karein<input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" className="hidden" disabled={idVerifyState === "checking"} onChange={(e) => { const f = e.target.files?.[0]; if (f) void verifyIdCard(f); }} /></label>
                   {idVerifyState === "checking" && <p className="mt-2 text-sm text-slate-500">ID verify kar raha hai...</p>}
-                  {idVerifyResult && <p className={`mt-2 rounded-xl p-3 text-sm font-bold ${idVerifyResult.matched ? "bg-emerald-50 text-emerald-900" : "bg-red-50 text-red-900"}`}>{idVerifyResult.matched ? `✓ ID match hua — ${idVerifyResult.reason === "hash" ? "Number match hua" : "Naam match hua + aakhri 4 ank match hue"}${idVerifyResult.matchedName ? ` (${idVerifyResult.matchedName})` : ""}` : "Yeh card is saman se match nahi hua — coupon se try karein ya manager ko bulayein"}</p>}
+                  {idVerifyResult && <p className={`mt-2 rounded-xl p-3 text-sm font-bold ${idVerifyResult.matched ? "bg-emerald-50 text-emerald-900" : "bg-red-50 text-red-900"}`}>{idVerifyResult.matched ? `✓ ID match hua — ${idVerifyResult.reason === "hash" ? "Number match hua" : "Naam + aakhri 4 digit match hue"}${idVerifyResult.matchedName ? ` (${idVerifyResult.matchedName})` : ""}` : "Yeh card is saman se match nahi hua — coupon se try karein ya manager ko bulayein"}</p>}
                 </div> : <p className="text-sm text-slate-500">Is record par ID save nahi hai — coupon se return karein.</p>}
                 <label className="flex gap-2 text-sm"><input type="checkbox" checked={verified} onChange={(e) => setVerified(e.target.checked)} />{idVerifyToken ? "Items match the record and have been physically handed to the ID-verified visitor." : "Items match the record and have been physically handed to the coupon holder."}</label>
                 <Button className="w-full min-h-12" disabled={busy || !verified || (!collectionCode && !idVerifyToken)} onClick={() => { if (window.confirm(`Have you physically returned all items to ${selected.visitorName}?`)) run(() => action({ action: "return", requestKey: returnKey, collectionCode: collectionCode || "", idVerifyToken: idVerifyToken || "", physicalHandover: true, itemsVerified: true })); }}>Mark Returned / Saman wapas diya</Button>
