@@ -2,8 +2,12 @@
   "name": "safetag",
   "version": "0.1.0",
   "private": true,
-  "engines": { "node": ">=22 <25" },
-  "overrides": { "postcss-selector-parser": "7.1.6" },
+  "engines": {
+    "node": ">=22 <25"
+  },
+  "overrides": {
+    "postcss-selector-parser": "7.1.6"
+  },
   "scripts": {
     "dev": "node node_modules/next/dist/bin/next dev --webpack",
     "build": "node node_modules/next/dist/bin/next build --webpack",
@@ -39,6 +43,7 @@
     "sharp": "0.35.5",
     "sonner": "^1",
     "tailwind-merge": "^2",
+    "tesseract.js": "^7.0.0",
     "twilio": "6.2.0",
     "zod": "4.6.7"
   },
