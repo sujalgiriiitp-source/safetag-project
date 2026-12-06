@@ -131,9 +131,9 @@ export const DEFAULT_ITEM_CATEGORIES: Record<VenueType, string[]> = {
 
 export const DEFAULT_INSTRUCTIONS: Record<VenueType, string> = {
   exam:
-    "Counter par aaiye, details verify kijiye, QR receipt lijiye, aur exam ke baad same QR se samaan wapas lijiye.",
+    "Counter par aaiye, details verify kijiye, QR receipt lijiye, aur exam ke baad coupon dikha kar wahi ID card dikhaiye — ID verify hone par hi samaan wapas milega.",
   temple:
-    "Phones, bags, aur footwear yahan safely jama kar sakte hain. Return ke time QR slip ya token URL dikhaiye.",
+    "Phones, bags, aur footwear yahan safely jama kar sakte hain. Return ke time coupon ke saath wahi ID card dikhaiye — ID verify hone par hi samaan milega.",
   religious:
     "Respectful, queue-friendly deposit flow with bilingual instructions and quick return at exit.",
   park:
@@ -141,11 +141,11 @@ export const DEFAULT_INSTRUCTIONS: Record<VenueType, string> = {
   museum:
     "Large bags, umbrellas, aur camera items ko counter par deposit karke QR receipt lekar aage badhiye.",
   amusement:
-    "Rides aur water activities ke pehle valuables jama kariye. Return ke time same QR show kariye.",
+    "Rides aur water activities ke pehle valuables jama kariye. Return ke time coupon ke saath wahi ID card dikhaiye — ID verify hone par hi samaan milega.",
   govt:
     "Security-restricted items ko entry se pehle jama karke QR token lijiye. Staff photo proof maintain karega.",
   event:
-    "Concerts aur VIP events ke liye fast counter flow. QR scan karke same token se items collect kijiye."
+    "Concerts aur VIP events ke liye fast counter flow. Return ke time coupon ke saath wahi ID card dikhaiye — ID verify hone par hi samaan milega."
 };
 
 export const HOW_IT_WORKS_VISITOR = [
