@@ -801,10 +801,52 @@ export async function markDepositCollected(tokenId: string, operatorId: string) 
   return markDepositReturned(tokenId, phone);
 }
 
+/**
+ * Pilot custody lives in CustodyModel (pilotcustodies), not the legacy
+ * DepositModel — the operator dashboard used to read only the legacy
+ * collection, so a working pilot venue showed all-zero counters and
+ * "No recent activity" while /pilot had real records. These rows are mapped
+ * to the legacy Deposit shape only so the dashboard cards can render them;
+ * CANCELLED records have no honest legacy status, so they are left out.
+ */
+export async function getPilotDeposits(venueId: string): Promise<Deposit[]> {
+  if (!isMongoConfigured()) return [];
+  await connectToDatabase();
+  const venue = await getVenueById(venueId);
+  const records = await CustodyModel.find({ venueId, state: { $in: ["REGISTERED", "STORED", "RETURNED"] } })
+    .sort({ createdAt: -1 })
+    .limit(25)
+    .lean();
+  return records.map((record) => {
+    const checkIn = record.storedAt ?? record.createdAt;
+    return {
+      _id: String(record._id),
+      tokenId: record.receiptNumber,
+      visitorName: record.visitorName,
+      visitorPhone: "",
+      venueId,
+      venueType: venue?.type ?? "exam",
+      venueCity: venue?.city ?? "",
+      venueName: venue?.name ?? "",
+      itemsList: (record.items ?? []).map((item) => item.name),
+      aiDetectedItems: [],
+      operatorDetectedItems: [],
+      photoMismatchAlert: false,
+      status: record.state === "RETURNED" ? "returned" : record.state === "STORED" ? "in_custody" : "checked_in",
+      checkedInByPhone: "",
+      shortUrl: "",
+      itemsPhotoUrl: record.photoAsset ? `/api/pilot/assets/${record.photoAsset}` : "",
+      checkInTime: new Date(checkIn).toISOString(),
+      returnTime: record.returnedAt ? new Date(record.returnedAt).toISOString() : undefined,
+      createdAt: new Date(record.createdAt).toISOString()
+    } satisfies Deposit;
+  });
+}
+
 export async function getDashboardStats(venueId: string): Promise<DashboardStats> {
   const deposits = await getDeposits({ venueId });
   const today = new Date().toDateString();
-  return {
+  const stats: DashboardStats = {
     itemsInCustody: deposits.filter((deposit) => deposit.status !== "returned").length,
     returnedToday: deposits.filter(
       (deposit) =>
@@ -814,6 +856,26 @@ export async function getDashboardStats(venueId: string): Promise<DashboardStats
     ).length,
     overdueCount: deposits.filter((deposit) => deposit.status === "overdue").length,
     totalToday: deposits.filter((deposit) => new Date(deposit.createdAt).toDateString() === today).length
+  };
+  if (!isMongoConfigured()) return stats;
+  // Pilot records are not in the legacy collection — count them here so the
+  // dashboard agrees with /pilot. In custody means STORED (physically
+  // accepted); REGISTERED-only records are not in custody yet.
+  await connectToDatabase();
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+  const threeHoursAgo = new Date(Date.now() - 3 * 60 * 60 * 1000);
+  const [pilotStored, pilotReturnedToday, pilotOverdue, pilotToday] = await Promise.all([
+    CustodyModel.countDocuments({ venueId, state: "STORED" }),
+    CustodyModel.countDocuments({ venueId, state: "RETURNED", returnedAt: { $gte: startOfToday } }),
+    CustodyModel.countDocuments({ venueId, state: "STORED", storedAt: { $lt: threeHoursAgo } }),
+    CustodyModel.countDocuments({ venueId, createdAt: { $gte: startOfToday } })
+  ]);
+  return {
+    itemsInCustody: stats.itemsInCustody + pilotStored,
+    returnedToday: stats.returnedToday + pilotReturnedToday,
+    overdueCount: stats.overdueCount + pilotOverdue,
+    totalToday: stats.totalToday + pilotToday
   };
 }
 
