@@ -4,7 +4,11 @@ import { Footer } from "@/components/shared/footer";
 import { Navbar } from "@/components/shared/navbar";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { getCurrentSession, isPlatformAdmin } from "@/lib/session";
 
+// "WA Demo" was dropped from operator navigation: a demo link does not
+// belong in the daily counter workflow. The demo page itself still exists
+// at /dashboard/whatsapp-demo for direct links.
 const internalLinks = [
   { href: "/pilot", label: "Pilot Counter" },
   { href: "/dashboard", label: "Dashboard" },
@@ -13,12 +17,12 @@ const internalLinks = [
   { href: "/dashboard/search", label: "Manual Search" },
   { href: "/dashboard/items", label: "All Items" },
   { href: "/dashboard/analytics", label: "Analytics" },
-  { href: "/dashboard/whatsapp-demo", label: "WA Demo" },
-  { href: "/dashboard/settings", label: "Settings" },
-  { href: "/superadmin", label: "Super Admin" }
+  { href: "/dashboard/settings", label: "Settings" }
 ];
 
-export function DashboardShell({
+const superAdminLink = { href: "/superadmin", label: "Super Admin" };
+
+export async function DashboardShell({
   title,
   description,
   children,
@@ -31,6 +35,10 @@ export function DashboardShell({
   actions?: ReactNode;
   activeHref?: string;
 }) {
+  // "Super Admin" used to show for every operator — clicking it signed the
+  // operator out and bounced them to /login. Only platform admins see it now.
+  const session = await getCurrentSession();
+  const links = session && isPlatformAdmin(session) ? [...internalLinks, superAdminLink] : internalLinks;
   return (
     <div className="min-h-screen bg-background">
       <Navbar />
@@ -52,7 +60,7 @@ export function DashboardShell({
           </div>
 
           <div className="-mx-6 sticky top-16 z-10 flex gap-2 overflow-x-auto border-b border-slate-200 bg-white px-6 pb-0 shadow-sm">
-            {internalLinks.map((link) => (
+            {links.map((link) => (
               <Link
                 key={link.href}
                 href={link.href}
