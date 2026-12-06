@@ -42,7 +42,7 @@ const LABEL_MAP: Record<string, string> = {
   card: "ID Card"
 };
 
-function detectFromFilename(fileName = "", venueType: VenueType) {
+export function detectFromFilename(fileName = "", venueType: VenueType) {
   const normalized = fileName.toLowerCase();
   const matches = Object.entries(LABEL_MAP)
     .filter(([needle]) => normalized.includes(needle))
