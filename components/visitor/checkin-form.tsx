@@ -151,7 +151,10 @@ export function CheckinForm({ venues }: { venues: Venue[] }) {
       toast.success("Deposit created successfully");
       router.push(`/receipt/${data.deposit.tokenId}`);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Submission failed");
+      const message = error instanceof Error ? error.message : "Submission failed";
+      // The public form never creates deposits on live — check-in happens at
+      // the staffed counter. Say so plainly instead of the staff-facing 409.
+      toast.error(/pilot check-in workspace/i.test(message) ? "Saman counter par jama hota hai — staff aapki madad karenge. Please visit the nearest SafeTag counter." : message);
     } finally {
       setSubmitting(false);
     }
