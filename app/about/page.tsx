@@ -45,7 +45,7 @@ export default function AboutPage() {
               SafeTag gives every venue a proof-based, hardware-free belongings counter that works with the staff and storage space they already have.
             </p>
             <p className="mx-auto mt-4 max-w-2xl text-base leading-7 text-slate-500">
-              In short: a visitor leaves a phone or bag at the counter, gets a QR token, and collects it back with the same token — no lockers, no hardware, no app needed.
+              In short: a visitor leaves a phone or bag at the counter, gets a QR token, and collects it back after an ID check — no lockers, no hardware, no app needed.
             </p>
           </div>
         </section>
