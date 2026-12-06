@@ -17,7 +17,7 @@ export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL || "https://www.teamsafetag.me"),
   title: "SafeTag — Hardware-free QR cloakroom for everyone, anywhere",
   description:
-    "SafeTag is a hardware-free, software-only secure belongings management platform — for everyone, anywhere. Leave your phone or bag at a staffed counter, get a QR token, and collect it back with the same token. No lockers, no hardware, no app needed.",
+    "SafeTag is a hardware-free, software-only secure belongings management platform — for everyone, anywhere. Leave your phone or bag at a staffed counter, get a QR token, and collect it back after an ID check. No lockers, no hardware, no app needed.",
   keywords:
     "QR cloakroom, secure belongings storage, QR receipt, deposit counter, belongings management, hardware-free storage",
   applicationName: "SafeTag",
@@ -27,7 +27,7 @@ export const metadata: Metadata = {
   },
   openGraph: {
     title: "SafeTag — Hardware-free QR cloakroom for everyone, anywhere",
-    description: "Leave your phone or bag at a staffed counter, get a QR token, and collect it back with the same token. No lockers, no hardware, no app needed.",
+    description: "Leave your phone or bag at a staffed counter, get a QR token, and collect it back after an ID check. No lockers, no hardware, no app needed.",
     url: "https://www.teamsafetag.me",
     siteName: "SafeTag",
     locale: "en_IN",
