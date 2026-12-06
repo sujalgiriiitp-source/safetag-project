@@ -34,7 +34,7 @@ export function depositEmailContent(record: Custody, venueName: string, collecti
     `Collection code: ${collectionCode}`,
     ...(idLine ? [``, idLine] : []),
     ``,
-    `Your items will be returned only against the same token / collection coupon. Please keep this email safe and show the coupon at the counter to collect your items.`,
+    `To collect your items, show the collection coupon at the counter AND the same ID card you showed at check-in — the coupon only finds your deposit, and items are handed back only after ID verification. Please keep this email safe.`,
     ``,
     `— SafeTag`,
   ].join("\n");
@@ -48,7 +48,7 @@ export function depositEmailContent(record: Custody, venueName: string, collecti
     `<tr><td><strong>Collection code</strong></td><td>${escapeHtml(collectionCode)}</td></tr>`,
     `</table>`,
     ...(idLine ? [`<p>${escapeHtml(idLine)}</p>`] : []),
-    `<p>Your items will be returned only against the same token / collection coupon. Please keep this email safe and show the coupon at the counter to collect your items.</p>`,
+    `<p>To collect your items, show the collection coupon at the counter AND the same ID card you showed at check-in — the coupon only finds your deposit, and items are handed back only after ID verification. Please keep this email safe.</p>`,
     `<p>— SafeTag</p>`,
   ].join("\n");
   return { subject, text, html };
@@ -80,8 +80,7 @@ export async function sendDepositConfirmationEmails(record: Custody, venueName: 
 /**
  * Return-confirmation email for a collected check-in. Plain, honest facts
  * only: venue, visitor, items, IST return date/time and the receipt/token
- * number, plus the line that the items were collected against the verified
- * token. No collection code (it is already used up), no pricing, no stats,
+ * number, plus the line that the items were collected after ID verification. No collection code (it is already used up), no pricing, no stats,
  * no claims. Sent separately to each address so the visitor and the guardian
  * never see each other's email.
  */
@@ -98,7 +97,7 @@ export function returnEmailContent(record: Custody, venueName: string): { subjec
     `Returned on: ${when}`,
     `Receipt / Token: ${record.receiptNumber}`,
     ``,
-    `Your items were returned against the verified token / collection coupon. This receipt is now closed.`,
+    `Your items were returned after ID verification at the counter. This receipt is now closed.`,
     ``,
     `— SafeTag`,
   ].join("\n");
@@ -110,7 +109,7 @@ export function returnEmailContent(record: Custody, venueName: string): { subjec
     `<tr><td><strong>Returned on</strong></td><td>${escapeHtml(when)}</td></tr>`,
     `<tr><td><strong>Receipt / Token</strong></td><td>${escapeHtml(record.receiptNumber)}</td></tr>`,
     `</table>`,
-    `<p>Your items were returned against the verified token / collection coupon. This receipt is now closed.</p>`,
+    `<p>Your items were returned after ID verification at the counter. This receipt is now closed.</p>`,
     `<p>— SafeTag</p>`,
   ].join("\n");
   return { subject, text, html };
