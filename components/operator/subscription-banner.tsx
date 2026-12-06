@@ -17,6 +17,21 @@ export function SubscriptionBanner({ venue }: { venue: Venue | null }) {
   const status = venue?.subscriptionStatus ?? "none";
   if (status === "active") return null;
 
+  // Pilot venues are free during the pilot — an approved venue with no
+  // subscription is normal, not a problem. The old "No active subscription"
+  // banner read like the venue was about to stop working, while the venue
+  // was listed Open and the pilot worked fine. Show a calm, truthful note
+  // instead, with a contact link for questions.
+  if (status === "none" && venue?.isApproved) {
+    return (
+      <div className="mb-4 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm font-medium text-slate-700">
+        Pilot period — free. Is counter par abhi koi subscription nahi chahiye. Kuch poochna ho to{" "}
+        <a className="font-bold text-[#002858] underline" href="mailto:teamsafetag@gmail.com">teamsafetag@gmail.com</a>{" "}
+        par likhein.
+      </div>
+    );
+  }
+
   const expiry = formatExpiry(venue?.subscriptionExpiresAt);
 
   const styles: Record<string, string> = {
