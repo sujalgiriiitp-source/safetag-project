@@ -7,7 +7,7 @@ import { ItemCard } from "@/components/operator/item-card";
 import { SubscriptionBanner } from "@/components/operator/subscription-banner";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Button } from "@/components/ui/button";
-import { getDashboardStats, getDeposits, getVenueById } from "@/lib/repository";
+import { getDashboardStats, getDeposits, getPilotDeposits, getVenueById } from "@/lib/repository";
 import { getCurrentSession } from "@/lib/session";
 import { isDemoMode } from "@/lib/demo-mode";
 
@@ -15,13 +15,19 @@ export default async function OperatorDashboardPage() {
   const session = await getCurrentSession();
   if (!session) redirect("/login");
 
-  const [venue, stats, deposits] = await Promise.all([
+  const [venue, stats, deposits, pilotDeposits] = await Promise.all([
     getVenueById(session.venueId),
     getDashboardStats(session.venueId),
-    getDeposits({ venueId: session.venueId })
+    getDeposits({ venueId: session.venueId }),
+    getPilotDeposits(session.venueId)
   ]);
 
-  const recent = deposits.slice(0, 3);
+  // Recent activity must include pilot custody — the legacy collection alone
+  // is empty for pilot venues, which used to render "No recent activity"
+  // while /pilot had real records.
+  const recent = [...deposits, ...pilotDeposits]
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+    .slice(0, 3);
   const demoMode = isDemoMode();
   const shareText = encodeURIComponent(
     `I'm using SafeTag for secure deposit management at ${venue?.name ?? "my venue"}. Join us: teamsafetag.me`
