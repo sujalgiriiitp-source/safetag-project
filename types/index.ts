@@ -101,6 +101,40 @@ export interface Deposit {
   reviewText?: string;
 }
 
+/**
+ * What a public (no-login) receipt page may receive. Only the fields the
+ * receipt UI renders, with phones pre-masked server-side. Full phone
+ * numbers, emails, guardian contacts, photo URLs, operator IDs and
+ * internal notes must never reach this type: the RSC payload of a public
+ * page is readable by anyone who guesses the bearer token, so anything
+ * serialised here is public by definition.
+ */
+export interface PublicReceiptDeposit {
+  tokenId: string;
+  shortUrl: string;
+  status: DepositStatus;
+  visitorName: string;
+  /** Masked server-side: first 3 digits + ****** + last 2 digits. */
+  visitorPhone: string;
+  /** Masked guardian phone, only when a guardian was given. */
+  guardianPhone?: string;
+  venueId: string;
+  itemsList: string[];
+  checkInTime: string;
+  returnTime?: string;
+}
+
+/**
+ * Minimal venue data for a public receipt — only what the receipt UI
+ * renders. Venue contact phones/emails and operator phone lists must
+ * never be sent to a public page.
+ */
+export interface PublicReceiptVenue {
+  name: string;
+  city: string;
+  thermalPrinterSize: "58mm" | "80mm";
+}
+
 export interface OtpSession {
   _id: string;
   phone: string;

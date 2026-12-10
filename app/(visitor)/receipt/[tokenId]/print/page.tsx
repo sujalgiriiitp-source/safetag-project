@@ -1,8 +1,8 @@
 import { notFound } from "next/navigation";
 import { headers } from "next/headers";
 import { ThermalReceipt } from "@/components/print/thermal-receipt";
-import { getDepositByTokenId, getVenueById } from "@/lib/repository";
-import { PUBLIC_RECEIPT_LIMIT, checkRateLimit, clientIpFromHeaders } from "@/lib/rate-limit";
+import { getPublicReceiptByTokenId, getVenueById, toPublicReceiptVenue } from "@/lib/repository";
+import { checkPublicReceiptLimit, clientIpFromHeaders } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -16,8 +16,10 @@ type ReceiptPrintPageProps = {
 export default async function ReceiptPrintPage({ params }: ReceiptPrintPageProps) {
   // Public by bearer token, same as the receipt page: the tokenId itself is
   // the credential — no login. The receipt card links here ("Print again").
+  // Same masked-only rule as the receipt page: only the public receipt view
+  // reaches the client, never the full deposit.
   const ip = clientIpFromHeaders(await headers());
-  if (!checkRateLimit(`public-receipt:${ip}`, PUBLIC_RECEIPT_LIMIT.max, PUBLIC_RECEIPT_LIMIT.windowMs)) {
+  if (!(await checkPublicReceiptLimit(ip))) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-white px-6 text-center text-black">
         <div>
@@ -30,7 +32,7 @@ export default async function ReceiptPrintPage({ params }: ReceiptPrintPageProps
   const tokenId = (await params).tokenId?.trim();
   if (!tokenId) notFound();
 
-  const deposit = await getDepositByTokenId(tokenId);
+  const deposit = await getPublicReceiptByTokenId(tokenId);
   if (!deposit) notFound();
 
   const venue = await getVenueById(deposit.venueId);
@@ -38,7 +40,7 @@ export default async function ReceiptPrintPage({ params }: ReceiptPrintPageProps
 
   return (
     <main className="min-h-screen bg-white text-black">
-      <ThermalReceipt deposit={deposit} venue={venue} />
+      <ThermalReceipt deposit={deposit} venue={toPublicReceiptVenue(venue)} />
     </main>
   );
 }

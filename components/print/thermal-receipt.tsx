@@ -3,8 +3,8 @@
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
-import { Deposit, Venue } from "@/types";
-import { formatDateTime, maskPhone } from "@/lib/utils";
+import { PublicReceiptDeposit, PublicReceiptVenue } from "@/types";
+import { formatDateTime } from "@/lib/utils";
 
 const QRCodeSVG = dynamic(() => import("qrcode.react").then((mod) => mod.QRCodeSVG), {
   ssr: false,
@@ -15,7 +15,9 @@ const subscribeOrigin = () => () => {};
 const originSnapshot = () => window.location.origin;
 const serverOrigin = () => "";
 
-export function ThermalReceipt({ deposit, venue }: { deposit: Deposit; venue: Venue }) {
+// Masked public view only — same rule as ReceiptCard: phones arrive
+// pre-masked from the server. Never pass a full Deposit here.
+export function ThermalReceipt({ deposit, venue }: { deposit: PublicReceiptDeposit; venue: PublicReceiptVenue }) {
   const hasAutoPrintedRef = useRef(false);
   const printFnRef = useRef<() => void>(() => {});
   const origin = useSyncExternalStore(subscribeOrigin, originSnapshot, serverOrigin);
@@ -71,7 +73,7 @@ export function ThermalReceipt({ deposit, venue }: { deposit: Deposit; venue: Ve
             <span className="font-semibold">Name:</span> {deposit.visitorName}
           </p>
           <p>
-            <span className="font-semibold">Phone:</span> {maskPhone(deposit.visitorPhone)}
+            <span className="font-semibold">Phone:</span> {deposit.visitorPhone}
           </p>
         </div>
 

@@ -22,6 +22,8 @@ import {
   DepositSearchFilters,
   Operator,
   PlatformSnapshot,
+  PublicReceiptDeposit,
+  PublicReceiptVenue,
   PublicStats,
   StaffPerformance,
   SubscriptionStatus,
@@ -31,7 +33,7 @@ import {
   WaitlistEntry,
   WaitlistInput
 } from "@/types";
-import { resolveDepositStatus } from "@/lib/utils";
+import { maskPhone, resolveDepositStatus } from "@/lib/utils";
 import { isDemoMode } from "@/lib/demo-mode";
 
 type MockStore = {
@@ -613,6 +615,54 @@ export async function getDepositByShortCode(shortCode: string) {
   await ensureSeedData();
   const deposit = await DepositModel.findOne({ shortUrl: buildShortUrl(shortCode) });
   return deposit ? normalizeDeposit(deposit) : null;
+}
+
+/**
+ * Public receipt view: the ONLY shape a no-login receipt page may
+ * receive. Phones are masked server-side; emails, guardian contacts,
+ * photo URLs, operator IDs, ratings and internal notes are dropped
+ * entirely. The RSC payload of a public page is readable by anyone who
+ * guesses the bearer token, so anything not in this projection cannot
+ * leak through the receipt page or its print view.
+ */
+export function toPublicReceiptDeposit(deposit: Deposit): PublicReceiptDeposit {
+  return {
+    tokenId: deposit.tokenId,
+    shortUrl: deposit.shortUrl,
+    status: deposit.status,
+    visitorName: deposit.visitorName,
+    visitorPhone: maskPhone(deposit.visitorPhone ?? ""),
+    guardianPhone: deposit.guardianPhone ? maskPhone(deposit.guardianPhone) : undefined,
+    venueId: deposit.venueId,
+    itemsList: [...deposit.itemsList],
+    checkInTime: deposit.checkInTime,
+    returnTime: deposit.returnTime
+  };
+}
+
+/** Minimal venue data for a public receipt — name/city (+ printer size). */
+export function toPublicReceiptVenue(venue: Venue): PublicReceiptVenue {
+  return {
+    name: venue.name,
+    city: venue.city,
+    thermalPrinterSize: venue.thermalPrinterSize
+  };
+}
+
+/**
+ * Masked public lookup by bearer token. Use this (never
+ * getDepositByTokenId) on public pages — the full Deposit must never be
+ * serialised to an unauthenticated client.
+ */
+export async function getPublicReceiptByTokenId(tokenId: string): Promise<PublicReceiptDeposit | null> {
+  const deposit = await getDepositByTokenId(tokenId);
+  return deposit ? toPublicReceiptDeposit(deposit) : null;
+}
+
+/** Masked public lookup by short code (for the /r/ redirect). */
+export async function getPublicReceiptByShortCode(shortCode: string): Promise<PublicReceiptDeposit | null> {
+  const deposit = await getDepositByShortCode(shortCode);
+  return deposit ? toPublicReceiptDeposit(deposit) : null;
 }
 
 async function getNextTokenSequence(venueId: string): Promise<number> {
