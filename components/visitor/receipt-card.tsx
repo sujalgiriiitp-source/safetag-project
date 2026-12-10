@@ -4,20 +4,23 @@ import Link from "next/link";
 import { useMemo } from "react";
 import { Download, MessageCircle, Printer, ShieldCheck } from "lucide-react";
 import { QRCodeCanvas } from "qrcode.react";
-import { Deposit, Venue } from "@/types";
+import { PublicReceiptDeposit, PublicReceiptVenue } from "@/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { buildGuardianAlertMessage, formatWhatsappClock } from "@/lib/whatsapp-templates";
-import { formatDateTime, formatStatus, getAppBaseUrl, getStatusClasses, maskPhone } from "@/lib/utils";
+import { formatDateTime, formatStatus, getAppBaseUrl, getStatusClasses } from "@/lib/utils";
 
 export function ReceiptCard({
   deposit,
   venue,
   demoMode = false
 }: {
-  deposit: Deposit;
-  venue: Venue;
+  // Masked public view only: phones arrive pre-masked from the server and
+  // are rendered as-is. Never pass a full Deposit here — its RSC payload
+  // would leak full phone numbers, emails and photo URLs.
+  deposit: PublicReceiptDeposit;
+  venue: PublicReceiptVenue;
   demoMode?: boolean;
 }) {
   const receiptUrl = useMemo(() => {
@@ -88,7 +91,7 @@ export function ReceiptCard({
               {demoMode ? "DEMO MODE: Message not sent" : "✅ WhatsApp sent to guardian"}
             </p>
             <p className="mt-1 text-sm text-slate-600">
-              {maskPhone(deposit.guardianPhone)} at {formatWhatsappClock(deposit.checkInTime)}
+              {deposit.guardianPhone} at {formatWhatsappClock(deposit.checkInTime)}
             </p>
             <div className="mt-3 rounded-lg bg-white p-3">
               <p className="text-xs font-semibold uppercase tracking-[0.24em] text-emerald-600">
@@ -122,7 +125,7 @@ export function ReceiptCard({
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-4 sm:col-span-2">
             <p className="text-sm text-slate-500">Phone</p>
-            <p className="mt-2 text-lg font-semibold text-slate-800">{maskPhone(deposit.visitorPhone)}</p>
+            <p className="mt-2 text-lg font-semibold text-slate-800">{deposit.visitorPhone}</p>
           </div>
         </div>
 

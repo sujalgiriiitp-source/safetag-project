@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { getDepositByShortCode } from "@/lib/repository";
-import { PUBLIC_RECEIPT_LIMIT, checkRateLimit, clientIpFromHeaders } from "@/lib/rate-limit";
+import { getPublicReceiptByShortCode } from "@/lib/repository";
+import { checkPublicReceiptLimit, clientIpFromHeaders } from "@/lib/rate-limit";
 export const dynamic = "force-dynamic";
 
 function resolveBaseUrl(request: Request): string {
@@ -24,12 +24,14 @@ export async function GET(
 ) {
   const baseUrl = resolveBaseUrl(request);
   // Public by bearer token: the short code itself is the credential — no login.
-  // Guessing is slowed by per-IP rate limiting (see lib/rate-limit.ts).
+  // Guessing is slowed by the shared Mongo-backed rate limit (with an
+  // in-memory fallback when MongoDB is not configured). Only the masked
+  // public receipt view is loaded — the redirect needs just the tokenId.
   const ip = clientIpFromHeaders(request.headers);
-  if (!checkRateLimit(`public-receipt:${ip}`, PUBLIC_RECEIPT_LIMIT.max, PUBLIC_RECEIPT_LIMIT.windowMs)) {
+  if (!(await checkPublicReceiptLimit(ip))) {
     return new NextResponse("Too many requests. Please wait a minute and try again.", { status: 429 });
   }
-  const deposit = await getDepositByShortCode((await params).shortCode);
+  const deposit = await getPublicReceiptByShortCode((await params).shortCode);
   if (!deposit) {
     return NextResponse.redirect(new URL("/", baseUrl));
   }
